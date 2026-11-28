@@ -6,6 +6,8 @@ from bleak.exc import BleakError
 
 from hunter_btt.bluetooth.transaction import (
     HunterTransactionEngine,
+    START_ARM_PACKET,
+    STOP_PACKET,
     TransactionError,
     TransactionWriteNotPermitted,
     build_start_arm_packet,
@@ -18,6 +20,8 @@ from hunter_btt.protocol.uuids import (
     TIME_UUID,
     ZONE1_CONFIG_UUID,
     ZONE2_CONFIG_UUID,
+    COUNTDOWN_UUID,
+    NOTIFY_UUID,
 )
 
 
@@ -25,6 +29,7 @@ class FakeClient:
     def __init__(self, write_error=None):
         self.writes = []
         self.write_error = write_error
+        self.on_write = None
 
     def characteristic_handle(self, uuid):
         return 31 if uuid == ZONE1_CONFIG_UUID else 25
@@ -33,6 +38,8 @@ class FakeClient:
         self.writes.append((uuid, bytes(payload), response))
         if self.write_error is not None:
             raise self.write_error
+        if self.on_write is not None:
+            await self.on_write(uuid, bytes(payload))
 
 
 class FakeConnection:
@@ -107,6 +114,26 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.connection = FakeConnection()
         self.engine = HunterTransactionEngine(self.connection)
         self.engine.set_generation(HunterGeneration.SECOND)
+
+        async def emit_confirmation(uuid, payload):
+            if uuid != COMMAND_UUID:
+                return
+            if payload == START_ARM_PACKET:
+                await self.engine.notification(
+                    COUNTDOWN_UUID,
+                    bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 20 00 00 00"),
+                )
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00"),
+                )
+            elif payload == STOP_PACKET:
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+                )
+
+        self.connection.client.on_write = emit_confirmation
 
     async def test_zone_one_start_writes_duration_then_arm(self):
         await self.engine.start_zone(1, 35)
