@@ -522,12 +522,6 @@ class HunterBLEClient:
             try:
                 await self.start_notify(uuid)
                 self._notification_status[uuid] = "subscribed"
-                _LOGGER.info(
-                    "Hunter notification subscription successful uuid=%s handle=%s properties=%s",
-                    uuid,
-                    handle,
-                    sorted(properties),
-                )
             except Exception as err:
                 self._notification_status[uuid] = f"failed: {err}"
                 _LOGGER.warning(
@@ -539,7 +533,7 @@ class HunterBLEClient:
                 )
         for uuid, status in self._notification_status.items():
             if status != "subscribed" and not status.startswith("failed:"):
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Hunter notification subscription unavailable uuid=%s status=%s",
                     uuid,
                     status,
