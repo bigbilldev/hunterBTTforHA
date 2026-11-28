@@ -17,6 +17,10 @@ CHARACTERISTIC_DECLARATION_UUID = "00002803-0000-1000-8000-00805f9b34fb"
 CLIENT_CONFIGURATION_UUID = "00002902-0000-1000-8000-00805f9b34fb"
 BLUETOOTH_BASE_UUID = "00000000-0000-1000-8000-00805f9b34fb"
 
+_DECLARATION_PREFIX_LENGTH = 3
+_UUID16_LENGTH = 2
+_UUID128_LENGTH = 16
+
 _PROPERTY_BITS = (
     (0x01, "broadcast"),
     (0x02, "read"),
@@ -121,11 +125,16 @@ def parse_characteristic_declaration(
     Bluetooth little-endian UUID order).
     """
     raw = bytes(payload)
-    if len(raw) == 5:
-        short_uuid = int.from_bytes(raw[3:5], "little")
+    if len(raw) == _DECLARATION_PREFIX_LENGTH + _UUID16_LENGTH:
+        # Bluetooth 16-bit UUIDs are encoded little-endian in the declaration.
+        short_uuid = int.from_bytes(
+            raw[_DECLARATION_PREFIX_LENGTH:], "little"
+        )
         characteristic_uuid = normalize_uuid(f"{short_uuid:04x}")
-    elif len(raw) == 19:
-        characteristic_uuid = str(UUID(bytes_le=raw[3:19]))
+    elif len(raw) == _DECLARATION_PREFIX_LENGTH + _UUID128_LENGTH:
+        characteristic_uuid = str(
+            UUID(bytes_le=raw[_DECLARATION_PREFIX_LENGTH:])
+        )
     else:
         raise ValueError(
             "characteristic declaration must be 5 bytes (16-bit UUID) or "
