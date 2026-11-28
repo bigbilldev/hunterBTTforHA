@@ -1,0 +1,118 @@
+"""Tests for the explicit FFA5 GATT cache diagnostic."""
+
+import logging
+import unittest
+from unittest.mock import AsyncMock
+
+from aioesphomeapi import BluetoothProxyFeature
+
+from hunter_btt.bluetooth.client import (
+    HunterBLEClient,
+    _GattCacheSourceHandler,
+)
+from hunter_btt.bluetooth.manager import HunterBLEManager, HunterManagerError
+from hunter_btt.models import HunterState
+from hunter_btt.protocol.generation import HunterGeneration
+
+
+class FakeBackend:
+    def __init__(self, feature_flags):
+        self._feature_flags = feature_flags
+
+
+class FakeBleakClient:
+    def __init__(self, feature_flags):
+        self._backend = FakeBackend(feature_flags)
+        self.is_connected = True
+        self.clear_cache = AsyncMock(return_value=True)
+
+
+class FFA5CacheClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clear_gatt_caches_calls_supported_clear_cache_once(self):
+        client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
+        active = FakeBleakClient(BluetoothProxyFeature.CACHE_CLEARING.value)
+        client._client = active
+
+        await client.clear_gatt_caches()
+
+        active.clear_cache.assert_awaited_once_with()
+
+    async def test_clear_gatt_caches_refuses_host_only_clear(self):
+        client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
+        active = FakeBleakClient(0)
+        client._client = active
+
+        with self.assertRaisesRegex(Exception, "does not advertise CACHE_CLEARING"):
+            await client.clear_gatt_caches()
+
+        active.clear_cache.assert_not_awaited()
+
+    async def test_cache_source_handler_identifies_hit_and_miss(self):
+        handler = _GattCacheSourceHandler("AA:BB:CC:DD:EE:FF")
+        hit = logging.LogRecord(
+            "bleak_esphome.backend.client",
+            logging.DEBUG,
+            __file__,
+            1,
+            "%s: Cached services hit",
+            ("ESPHome [proxy]: Hunter - AA:BB:CC:DD:EE:FF",),
+            None,
+        )
+        handler.emit(hit)
+        self.assertEqual(handler.source, "host_lru_cache_hit")
+
+        miss = logging.LogRecord(
+            "bleak_esphome.backend.client",
+            logging.DEBUG,
+            __file__,
+            2,
+            "%s: Cached services miss",
+            ("ESPHome [proxy]: Hunter - AA:BB:CC:DD:EE:FF",),
+            None,
+        )
+        handler.emit(miss)
+        self.assertEqual(handler.source, "proxy_fresh_gatt_discovery")
+
+
+class FFA5CacheManagerTests(unittest.IsolatedAsyncioTestCase):
+    def _manager(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.address = "AA:BB:CC:DD:EE:FF"
+        manager.connected = True
+        manager.connection = type("Connection", (), {"connected": True})()
+        manager._generation = HunterGeneration.SECOND
+        manager.state = HunterState()
+        manager.state["running"] = False
+        manager.state["remaining_seconds"] = 0
+        manager.client = type(
+            "Client",
+            (),
+            {"clear_gatt_caches": AsyncMock()},
+        )()
+        manager.disconnect = AsyncMock()
+        manager.connect = AsyncMock()
+        return manager
+
+    async def test_diagnostic_clears_then_disconnects_and_reconnects(self):
+        manager = self._manager()
+
+        await manager.run_ffa5_cache_diagnostic()
+
+        manager.client.clear_gatt_caches.assert_awaited_once_with()
+        manager.disconnect.assert_awaited_once_with()
+        manager.connect.assert_awaited_once_with()
+
+    async def test_diagnostic_refuses_to_interrupt_watering(self):
+        manager = self._manager()
+        manager.state["running"] = True
+
+        with self.assertRaisesRegex(HunterManagerError, "while watering is active"):
+            await manager.run_ffa5_cache_diagnostic()
+
+        manager.client.clear_gatt_caches.assert_not_awaited()
+        manager.disconnect.assert_not_awaited()
+        manager.connect.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()
