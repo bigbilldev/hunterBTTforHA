@@ -40,6 +40,10 @@ The live FFA5 read succeeds and its six-byte client ID is used to build the FF81
 
 FFA5 notification failure remains nonfatal. The integration must preserve the live FFA5 read and FF81 initialization path, and must not attempt a manual CCCD write as a substitute for notification registration.
 
+## Upstream report
+
+The decoded response and Android ATT comparison have been reported upstream in [ESPHome issue #23471](https://github.com/esphome/esphome/issues/23471).
+
 ## Regression coverage
 
 `tests/test_gatt_attribute_recovery.py` covers the exact Android five-byte declaration `12 64 00 A5 FF`, the existing 19-byte 128-bit declaration form, and reconstruction using declaration/value/CCCD handles 99/100/101. `tests/test_manager_initialization.py` verifies that initialization reads FFA5 immediately before building and writing FF81, and blocks FF81 if the FFA5 value is missing or invalid.
