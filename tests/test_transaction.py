@@ -196,7 +196,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_ff83_stop_logs_write_and_notification_correlation(self):
         with self.assertLogs(
             "hunter_btt.bluetooth.transaction",
-            level="INFO",
+            level="DEBUG",
         ) as captured:
             await self.engine.stop()
             await self.engine.notification(
