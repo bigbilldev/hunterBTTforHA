@@ -331,8 +331,7 @@ class HunterBLEManager:
         if not self.command_properties:
             _LOGGER.warning(
                 "Hunter second-generation valve control unavailable: FF83 "
-                "was not discovered. GATT inventory: %s",
-                self.connection.gatt_inventory,
+                "was not discovered."
             )
             return
 
@@ -454,58 +453,6 @@ class HunterBLEManager:
             "Hunter second-generation initialization completed: "
             "FF84 clock synchronization attempted (best-effort), "
             "FF82 state read, and FF83 state synchronized"
-        )
-
-    async def run_ffa5_cache_diagnostic(self) -> None:
-        """Clear both GATT cache layers once, reconnect, and retry FFA5 notify.
-
-        This is an explicit diagnostic action. It must never interrupt an
-        active watering run; the normal connect path performs the post-clear
-        discovery, inventory logging, and FFA5 notification retry.
-        """
-        if not self.connected or not self.connection.connected:
-            raise HunterManagerError(
-                "Connect the Hunter controller before running the GATT cache diagnostic."
-            )
-        if self._generation is not HunterGeneration.SECOND:
-            raise HunterManagerError(
-                "The FFA5 GATT cache diagnostic applies only to second-generation controllers."
-            )
-        if self.state.get("running") or self.state.get("remaining_seconds", 0) > 0:
-            raise HunterManagerError(
-                "The GATT cache diagnostic is blocked while watering is active."
-            )
-
-        # Also inspect the controller's live FF82 state. HA's local state can
-        # lag a valve operation initiated directly at the controller.
-        try:
-            live_status = parse_ff82(await self.transaction.read(NOTIFY_UUID))
-        except Exception as err:
-            raise HunterManagerError(
-                "Unable to verify that both zones are stopped; "
-                "refusing to disconnect for the GATT cache diagnostic."
-            ) from err
-        if live_status.zone1_state != 0x01 or live_status.zone2_state != 0x01:
-            raise HunterManagerError(
-                "The controller does not report both zones stopped "
-                f"(zone1_state=0x{live_status.zone1_state:02X}, "
-                f"zone2_state=0x{live_status.zone2_state:02X}); "
-                "refusing to disconnect for the GATT cache diagnostic."
-            )
-
-        _LOGGER.warning(
-            "Hunter explicit FFA5 GATT cache diagnostic starting: address=%s; "
-            "the controller will be disconnected and reconnected once",
-            self.address,
-        )
-        await self.client.clear_gatt_caches()
-        await self.disconnect()
-        await self.connect()
-        _LOGGER.warning(
-            "Hunter explicit FFA5 GATT cache diagnostic completed: "
-            "notification_status=%s native_inventory=%s",
-            self.client.notification_status,
-            self.client.gatt_inventory,
         )
 
     async def disconnect(self) -> None:
