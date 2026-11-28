@@ -177,8 +177,7 @@ class HunterBLEManager:
         return level
 
     async def _handle_notification(self, uuid: str, payload: bytes) -> None:
-        """Cache protocol notifications and update battery telemetry."""
-        key = str(uuid).strip().lower()
+        """Cache protocol notifications and update battery telemetry."""        key = str(uuid).strip().lower()
         value = bytes(payload)
         await self.transaction.notification(key, value)
 
@@ -357,8 +356,7 @@ class HunterBLEManager:
         await self.transaction.write(
             TIME_UUID,
             clock_payload,
-            response=True,
-        )
+            response=True,        )
         _LOGGER.debug("Hunter FF84 clock synchronization written")
 
     async def _initialize_second_generation(self) -> None:
@@ -454,6 +452,41 @@ class HunterBLEManager:
             "Hunter second-generation initialization completed: "
             "FF84 clock synchronization attempted (best-effort), "
             "FF82 state read, and FF83 state synchronized"
+        )
+
+    async def run_ffa5_cache_diagnostic(self) -> None:
+        """Clear both GATT cache layers once, reconnect, and retry FFA5 notify.
+
+        This is an explicit diagnostic action. It must never interrupt an
+        active watering run; the normal connect path performs the post-clear
+        discovery, inventory logging, and FFA5 notification retry.
+        """
+        if not self.connected or not self.connection.connected:
+            raise HunterManagerError(
+                "Connect the Hunter controller before running the GATT cache diagnostic."
+            )
+        if self._generation is not HunterGeneration.SECOND:
+            raise HunterManagerError(
+                "The FFA5 GATT cache diagnostic applies only to second-generation controllers."
+            )
+        if self.state.get("running") or self.state.get("remaining_seconds", 0) > 0:
+            raise HunterManagerError(
+                "The GATT cache diagnostic is blocked while watering is active."
+            )
+
+        _LOGGER.warning(
+            "Hunter explicit FFA5 GATT cache diagnostic starting: address=%s; "
+            "the controller will be disconnected and reconnected once",
+            self.address,
+        )
+        await self.client.clear_gatt_caches()
+        await self.disconnect()
+        await self.connect()
+        _LOGGER.warning(
+            "Hunter explicit FFA5 GATT cache diagnostic completed: "
+            "notification_status=%s native_inventory=%s",
+            self.client.notification_status,
+            self.client.gatt_inventory,
         )
 
     async def disconnect(self) -> None:
