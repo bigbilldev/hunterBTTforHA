@@ -472,193 +472,26 @@ class HunterBLEClient:
             raise BleakError("No Hunter notification callback registered.")
 
         expected_uuid = str(expected_characteristic.uuid).strip().lower()
-        expected_handle = getattr(expected_characteristic, "handle", None)
-        expected_id = id(expected_characteristic)
-        connection_id = id(active_client)
-
-        _LOGGER.info(
-            "Hunter notification handler attaching uuid=%s handle=%s "
-            "characteristic_id=%s connection_id=%s properties=%s",
-            expected_uuid,
-            expected_handle,
-            expected_id,
-            connection_id,
-            sorted(properties),
-        )
 
         def _callback(characteristic, data) -> None:
-            received_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-            payload = bytes(data)
             received_uuid = str(characteristic.uuid).strip().lower()
-            same_connection = self._client is active_client
-            same_characteristic = characteristic is expected_characteristic
-
-            if received_uuid == "0000ff82-0000-1000-8000-00805f9b34fb":
-                _LOGGER.info(
-                    "Hunter FF82 notification received at=%s uuid=%s handle=%s "
-                    "payload_len=%d payload=%s callback_characteristic_id=%s "
-                    "subscribed_characteristic_id=%s same_characteristic=%s "
-                    "same_connection=%s connection_id=%s",
-                    received_at,
+            if (
+                self._client is not active_client
+                or characteristic is not expected_characteristic
+            ):
+                _LOGGER.warning(
+                    "Ignoring notification from stale GATT connection: uuid=%s",
                     received_uuid,
-                    getattr(characteristic, "handle", None),
-                    len(payload),
-                    payload.hex(" "),
-                    id(characteristic),
-                    expected_id,
-                    same_characteristic,
-                    same_connection,
-                    connection_id,
-                )
-            else:
-                _LOGGER.debug(
-                    "Hunter BLE notification received at=%s uuid=%s handle=%s "
-                    "payload_len=%d connection_id=%s",
-                    received_at,
-                    received_uuid,
-                    getattr(characteristic, "handle", None),
-                    len(payload),
-                    connection_id,
-                )
-
-            if not same_connection or not same_characteristic:
-                _LOGGER.error(
-                    "Ignoring notification from unexpected GATT object: uuid=%s "
-                    "same_characteristic=%s same_connection=%s expected_handle=%s "
-                    "received_handle=%s",
-                    received_uuid,
-                    same_characteristic,
-                    same_connection,
-                    expected_handle,
-                    getattr(characteristic, "handle", None),
                 )
                 return
 
-            result = self._notification_callback(received_uuid, payload)
+            result = self._notification_callback(received_uuid, bytes(data))
             if inspect.isawaitable(result):
                 asyncio.create_task(result)
 
-        # The ESPHome Bleak backend receives this exact characteristic object.
-        # On REMOTE_CACHING proxies it obtains the CCCD from this object's
-        # descriptor list and writes that descriptor handle itself. Keep the
-        # recovered CCCD attached to this object; do not synthesize a write to
-        # the characteristic value handle.
-        cccd_descriptor = next(
-            (
-                descriptor
-                for descriptor in (
-                    getattr(expected_characteristic, "descriptors", ()) or ()
-                )
-                if str(descriptor.uuid).strip().lower()
-                == "00002902-0000-1000-8000-00805f9b34fb"
-            ),
-            None,
-        )
-        backend = getattr(active_client, "_backend", None)
-        backend_name = type(backend or active_client).__qualname__
-        backend_feature_flags = getattr(backend, "_feature_flags", None)
-        backend_services = getattr(active_client, "services", None)
-        backend_characteristics = [
-            characteristic
-            for service in (backend_services or ())
-            for characteristic in (getattr(service, "characteristics", ()) or ())
-        ]
-        backend_service_match = any(
-            getattr(characteristic, "handle", None) == expected_handle
-            and str(getattr(characteristic, "uuid", "")).strip().lower()
-            == expected_uuid
-            for characteristic in backend_characteristics
-        )
-        backend_descriptors = [
-            (descriptor, characteristic)
-            for service in (backend_services or ())
-            for characteristic in (getattr(service, "characteristics", ()) or ())
-            for descriptor in (getattr(characteristic, "descriptors", ()) or ())
-        ]
-        backend_descriptor_100 = next(
-            (
-                f"{descriptor.uuid}@{owner.uuid}@{owner.handle}"
-                for descriptor, owner in backend_descriptors
-                if getattr(descriptor, "handle", None) == 0x0064
-            ),
-            None,
-        )
-        backend_descriptor_101 = next(
-            (
-                f"{descriptor.uuid}@{owner.uuid}@{owner.handle}"
-                for descriptor, owner in backend_descriptors
-                if getattr(descriptor, "handle", None) == 0x0065
-            ),
-            None,
-        )
-        backend_characteristic_100 = next(
-            (
-                f"{item.uuid}@{item.handle}"
-                for item in backend_characteristics
-                if getattr(item, "handle", None) == 0x0064
-            ),
-            None,
-        )
-        proxy_device_info = getattr(backend, "_device_info", None)
-        proxy_esphome_version = getattr(proxy_device_info, "esphome_version", None)
-
-        if expected_uuid == CLIENT_ID_UUID:
-            _LOGGER.info(
-                "Hunter FFA5 notify path: characteristic_handle=%s "
-                "cccd_handle=%s recovered_service_uuid=%s backend=%s "
-                "backend_feature_flags=%s proxy_esphome_version=%s "
-                "backend_service_match=%s backend_characteristic_count=%s "
-                "backend_characteristic_100=%s backend_descriptor_100=%s "
-                "backend_descriptor_101=%s",
-                expected_handle,
-                getattr(cccd_descriptor, "handle", None),
-                getattr(expected_characteristic, "service_uuid", None),
-                backend_name,
-                backend_feature_flags,
-                proxy_esphome_version,
-                backend_service_match,
-                len(backend_characteristics),
-                backend_characteristic_100,
-                backend_descriptor_100,
-                backend_descriptor_101,
-            )
-
-        try:
-            # Bleak resolves this object and passes it to ESPHomeClient.start_notify.
-            # When REMOTE_CACHING is advertised, that backend writes CCCD 0x2902
-            # using cccd_descriptor.handle (expected 0x0065 for FFA5).
-            await active_client.start_notify(expected_characteristic, _callback)
-        except Exception:
-            if expected_uuid == CLIENT_ID_UUID:
-                _LOGGER.warning(
-                    "Hunter FFA5 notify activation failed: characteristic_handle=%s "
-                    "cccd_handle=%s backend=%s backend_feature_flags=%s "
-                    "proxy_esphome_version=%s backend_service_match=%s "
-                    "backend_characteristic_count=%s backend_characteristic_100=%s "
-                    "backend_descriptor_100=%s backend_descriptor_101=%s",
-                    expected_handle,
-                    getattr(cccd_descriptor, "handle", None),
-                    backend_name,
-                    backend_feature_flags,
-                    proxy_esphome_version,
-                    backend_service_match,
-                    len(backend_characteristics),
-                    backend_characteristic_100,
-                    backend_descriptor_100,
-                    backend_descriptor_101,
-                    exc_info=True,
-                )
-            raise
-
-    async def stop_notify(self, uuid: str) -> None:
-        if not self.connected:
-            return
-        assert self._client is not None
-        try:
-            characteristic = self.characteristic_object(uuid)
-            await self._client.stop_notify(characteristic or uuid)
-        except Exception:
-            _LOGGER.debug("Unable to unsubscribe %s", uuid, exc_info=True)
+        # Pass the recovered characteristic object directly. ESPHome's Bleak
+        # backend uses its attached CCCD descriptor when registering notify.
+        await active_client.start_notify(expected_characteristic, _callback)
 
     async def subscribe(
         self,
@@ -728,7 +561,7 @@ class HunterBLEClient:
                     uuid,
                     status,
                 )
-        return self.notification_status
+        return dict(self._notification_status)
 
     async def unsubscribe(self) -> None:
         if not self.connected:
