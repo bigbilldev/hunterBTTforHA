@@ -61,7 +61,7 @@ class NotificationWaitTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(
             TransactionTimeout,
-            "Timed out waiting for notification",
+            "Timed out waiting for a fresh notification",
         ):
             await engine.wait_for_notification(NOTIFY_UUID, timeout=0.01)
 
