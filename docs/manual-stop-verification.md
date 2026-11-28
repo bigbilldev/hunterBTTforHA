@@ -68,3 +68,22 @@ Keep the timestamps and these records:
 
 Do not enable broad BLE backend DEBUG logging solely for this test; the
 integration's transaction INFO records are sufficient.
+
+## Latest physical verification (2026-11-28)
+
+The documented manual STOP sequence was run twice against the physical
+controller using a two-minute programmed runtime. In both runs:
+
+- The valve physically opened after START.
+- FF82 reported Zone 1 state `0x05` (running).
+- FF8A countdown notifications arrived approximately once per second and the
+  Home Assistant Remaining Time display decremented in MM:SS.
+- STOP was issued before the programmed runtime expired.
+- A fresh post-STOP FF82 notification reported both zones as `0x01`
+  (stopped), and the physical valve closed.
+
+The log showed the FF82 stop confirmation approximately 130–140 ms after the
+STOP write began. The two successful physical runs validate the manual STOP
+acknowledgement path and the countdown display. They do not establish that
+FF82 is a direct mechanical position sensor; the new UI entities therefore
+label the value as controller-reported valve state.
