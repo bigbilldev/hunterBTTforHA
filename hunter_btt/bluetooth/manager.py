@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from ..models import HunterState
 from ..protocol.ff81 import build_ff81_payload
+from ..protocol.notifications import decode_countdown
 from ..protocol.second_generation import (
     build_ff83,
     build_ff84,
@@ -177,24 +178,67 @@ class HunterBLEManager:
         return level
 
     async def _handle_notification(self, uuid: str, payload: bytes) -> None:
-        """Cache protocol notifications and update battery telemetry."""
+        """Cache protocol notifications and publish live watering state."""
         key = str(uuid).strip().lower()
         value = bytes(payload)
         await self.transaction.notification(key, value)
 
-        if key != BATTERY_LEVEL_UUID:
+        if key == BATTERY_LEVEL_UUID:
+            try:
+                battery = self._parse_battery_payload(value)
+            except ValueError as err:
+                _LOGGER.warning("Ignoring invalid Hunter battery notification: %s", err)
+                return
+            if self.state.get("battery") != battery:
+                self.state["battery"] = battery
+                _LOGGER.debug("Hunter battery level notification: %d%%", battery)
+                await self._notify_state_changed()
             return
 
-        try:
-            battery = self._parse_battery_payload(value)
-        except ValueError as err:
-            _LOGGER.warning("Ignoring invalid Hunter battery notification: %s", err)
+        if key == NOTIFY_UUID:
+            try:
+                status = parse_ff82(value)
+            except ValueError as err:
+                _LOGGER.warning("Ignoring malformed Hunter FF82 notification: %s", err)
+                return
+
+            zone1_running = status.zone1_state == 0x05
+            zone2_running = status.zone2_state == 0x05
+            changed = False
+            if zone1_running or zone2_running:
+                active_zone = 1 if zone1_running else 2
+                if not self.state.get("running") or self.state.get("active_zone") != active_zone:
+                    self.state["running"] = True
+                    self.state["active_zone"] = active_zone
+                    changed = True
+            elif status.zone1_state == 0x01 and status.zone2_state == 0x01:
+                if self.state.get("running") or self.state.get("active_zone") != 0:
+                    self.state["running"] = False
+                    self.state["active_zone"] = 0
+                    self.state["remaining_seconds"] = 0
+                    changed = True
+            if changed:
+                await self._notify_state_changed()
             return
 
-        if self.state.get("battery") != battery:
-            self.state["battery"] = battery
-            _LOGGER.debug("Hunter battery level notification: %d%%", battery)
-            await self._notify_state_changed()
+        if key == COUNTDOWN_UUID:
+            try:
+                countdown = decode_countdown(value)
+            except ValueError as err:
+                _LOGGER.warning("Ignoring malformed Hunter FF8A countdown: %s", err)
+                return
+
+            # FF8A resets to the programmed duration at completion. FF82 is
+            # authoritative for running/stopped state, so accept countdown
+            # updates only while FF82 says a zone is active and never let a
+            # reset/increase overwrite the final remaining-time value.
+            if self.state.get("running"):
+                remaining = countdown.remaining_seconds
+                previous = int(self.state.get("remaining_seconds", 0) or 0)
+                if remaining > 0 and (previous <= 0 or remaining <= previous):
+                    if remaining != previous:
+                        self.state["remaining_seconds"] = remaining
+                        await self._notify_state_changed()
 
     async def connect(self) -> None:
         """Connect, enumerate GATT, then identify protocol and zones."""
@@ -472,7 +516,10 @@ class HunterBLEManager:
         await self.transaction.start_zone(zone, runtime)
         self.state["running"] = True
         self.state["active_zone"] = zone
-        self.state["remaining_seconds"] = runtime
+        # FF8A may already have delivered the first (slightly decremented)
+        # countdown while the transaction awaited its start confirmation.
+        if not self.state.get("remaining_seconds"):
+            self.state["remaining_seconds"] = runtime
         await self._notify_state_changed()
 
     async def stop(self) -> None:

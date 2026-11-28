@@ -26,6 +26,8 @@ from typing import Awaitable, Callable
 from bleak.exc import BleakError
 
 from ..protocol.generation import HunterGeneration
+from ..protocol.notifications import decode_countdown
+from ..protocol.second_generation import parse_ff82
 from ..protocol.uuids import (
     COMMAND_UUID,
     COUNTDOWN_UUID,
@@ -68,6 +70,35 @@ class TransactionReadNotPermitted(TransactionError):
 
 class TransactionTimeout(TransactionError):
     """A Hunter BLE transaction timed out."""
+
+
+class NotificationWaiter:
+    """One-shot waiter for a notification newer than a captured sequence."""
+
+    def __init__(self, engine, uuid: str, after_sequence: int) -> None:
+        self.engine = engine
+        self.uuid = uuid
+        self.after_sequence = after_sequence
+        self.future = asyncio.get_running_loop().create_future()
+
+    async def wait(self, timeout: float = 8.0) -> bytes:
+        try:
+            return await asyncio.wait_for(asyncio.shield(self.future), timeout)
+        except TimeoutError as err:
+            raise TransactionTimeout(
+                f"Timed out waiting for a fresh notification from {self.uuid}."
+            ) from err
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        waiters = self.engine._notification_waiters.get(self.uuid)
+        if waiters is not None:
+            waiters.discard(self)
+            if not waiters:
+                self.engine._notification_waiters.pop(self.uuid, None)
+        if not self.future.done():
+            self.future.cancel()
 
 
 def _is_att_write_not_permitted(error: BaseException) -> bool:
@@ -161,6 +192,7 @@ class HunterTransactionEngine:
         self._notifications: dict[str, bytes] = {}
         self._notification_events: dict[str, asyncio.Event] = {}
         self._notification_sequence: dict[str, int] = {}
+        self._notification_waiters: dict[str, set[NotificationWaiter]] = {}
         self._ff83_write_sequence = 0
         self._last_ff83_write_id: int | None = None
         self._last_ff83_command: str | None = None
@@ -216,13 +248,27 @@ class HunterTransactionEngine:
                 sequence,
                 len(value),
                 value.hex(" "),
-                event is not None,
+                event is not None or bool(self._notification_waiters.get(key)),
                 last_write_id,
                 last_write_command,
                 last_write_age_ms,
             )
         if event is not None:
             event.set()
+        for waiter in tuple(self._notification_waiters.get(key, ())):
+            if sequence > waiter.after_sequence and not waiter.future.done():
+                waiter.future.set_result(value)
+
+    def register_notification_waiter(self, uuid: str) -> NotificationWaiter:
+        """Register before issuing a command so only later notifications qualify."""
+        key = str(uuid).strip().lower()
+        waiter = NotificationWaiter(
+            self,
+            key,
+            self._notification_sequence.get(key, 0),
+        )
+        self._notification_waiters.setdefault(key, set()).add(waiter)
+        return waiter
 
     def clear_notification(self, uuid: str) -> None:
         """Discard a cached value before starting a new BLE subscription."""
@@ -239,53 +285,22 @@ class HunterTransactionEngine:
         uuid: str,
         *,
         timeout: float = 8.0,
+        after_sequence: int | None = None,
     ) -> bytes:
-        """Wait for the next cached notification value for a characteristic."""
+        """Wait for a notification, optionally requiring a newer sequence.
+
+        The legacy no-cursor form may consume the latest cache entry. Command
+        confirmations must pass a cursor captured before the command write.
+        """
         key = str(uuid).strip().lower()
-        cached = self._notifications.get(key)
-        if cached is not None:
-            if key in (NOTIFY_UUID, COUNTDOWN_UUID):
-                characteristic_name = "FF82" if key == NOTIFY_UUID else "FF8A"
-                _LOGGER.info(
-                    "Hunter %s waiter consumed notification already cached "
-                    "before waiter registration: sequence=%d payload=%s",
-                    characteristic_name,
-                    self._notification_sequence.get(key, 0),
-                    cached.hex(" "),
-                )
-            return cached
-
-        event = self._notification_events.setdefault(key, asyncio.Event())
-        if key in (NOTIFY_UUID, COUNTDOWN_UUID):
-            characteristic_name = "FF82" if key == NOTIFY_UUID else "FF8A"
-            _LOGGER.info(
-                "Hunter %s waiter registered; waiting up to %.1f seconds "
-                "for notification sequence after=%d",
-                characteristic_name,
-                timeout,
-                self._notification_sequence.get(key, 0),
-            )
-        try:
-            await asyncio.wait_for(event.wait(), timeout=timeout)
-        except TimeoutError as err:
-            raise TransactionTimeout(
-                f"Timed out waiting for notification from {uuid}."
-            ) from err
-
-        payload = self._notifications.get(key)
-        if key in (NOTIFY_UUID, COUNTDOWN_UUID) and payload is not None:
-            characteristic_name = "FF82" if key == NOTIFY_UUID else "FF8A"
-            _LOGGER.info(
-                "Hunter %s waiter released by notification sequence=%d payload=%s",
-                characteristic_name,
-                self._notification_sequence.get(key, 0),
-                payload.hex(" "),
-            )
-        if payload is None:
-            raise TransactionError(
-                f"Notification event for {uuid} completed without a payload."
-            )
-        return payload
+        if after_sequence is None:
+            cached = self._notifications.get(key)
+            if cached is not None:
+                return cached
+            after_sequence = self._notification_sequence.get(key, 0)
+        waiter = NotificationWaiter(self, key, after_sequence)
+        self._notification_waiters.setdefault(key, set()).add(waiter)
+        return await waiter.wait(timeout)
 
     @asynccontextmanager
     async def transaction(self):
@@ -440,13 +455,34 @@ class HunterTransactionEngine:
         config_uuid = ZONE_CONFIG_UUID[zone]
 
         async with self.transaction():
-            # A response write ensures the FF86/FF8B write has completed
-            # before the ARM command is issued, matching the captured order.
+            # Preserve the captured write order. Register both confirmation
+            # waiters immediately before ARM so no pre-command cache can pass.
             await self.write(config_uuid, duration_payload, response=True)
-            await self.write(FF83_UUID, arm_payload, response=True)
+            ff82_waiter = self.register_notification_waiter(NOTIFY_UUID)
+            ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
+            try:
+                await self.write(FF83_UUID, arm_payload, response=True)
+                countdown_payload = await ff8a_waiter.wait(timeout=8.0)
+                countdown = decode_countdown(countdown_payload)
+                if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
+                    raise TransactionError(
+                        "FF8A start confirmation was outside the expected "
+                        f"runtime window: received={countdown.remaining_seconds}s "
+                        f"requested={runtime_seconds}s."
+                    )
+                status_payload = await ff82_waiter.wait(timeout=8.0)
+                status = parse_ff82(status_payload)
+                zone_state = status.zone1_state if zone == 1 else status.zone2_state
+                if zone_state != 0x05:
+                    raise TransactionError(
+                        f"FF82 did not confirm Zone {zone} running after START."
+                    )
+            finally:
+                ff82_waiter.close()
+                ff8a_waiter.close()
 
     async def stop(self) -> None:
-        """Stop watering with one captured FF83 STOP write."""
+        """Write STOP once and require a fresh FF82 stopped-state confirmation."""
         if self._generation is not HunterGeneration.SECOND:
             raise TransactionError(
                 "STOP currently requires the second-generation protocol."
@@ -454,7 +490,22 @@ class HunterTransactionEngine:
 
         payload = build_stop_packet()
         async with self.transaction():
-            await self.write(FF83_UUID, payload, response=True)
+            waiter = self.register_notification_waiter(NOTIFY_UUID)
+            try:
+                await self.write(FF83_UUID, payload, response=True)
+                # A fresh FF82 state packet is authoritative. Ignore any
+                # cached stopped state from before this STOP command.
+                for _ in range(4):
+                    status_payload = await waiter.wait(timeout=5.0)
+                    status = parse_ff82(status_payload)
+                    if status.zone1_state == 0x01 and status.zone2_state == 0x01:
+                        return
+                    waiter = self.register_notification_waiter(NOTIFY_UUID)
+                raise TransactionTimeout(
+                    "STOP write completed but FF82 did not confirm both zones stopped."
+                )
+            finally:
+                waiter.close()
 
     async def wait_for_ack(self, timeout: float = 5.0) -> bytes:
         try:

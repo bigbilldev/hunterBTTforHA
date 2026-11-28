@@ -6,7 +6,7 @@ see docs/manual-watering-test.md for the opt-in physical-controller procedure.
 
 import unittest
 
-from hunter_btt.bluetooth.transaction import HunterTransactionEngine
+from hunter_btt.bluetooth.transaction import HunterTransactionEngine, START_ARM_PACKET, STOP_PACKET
 from hunter_btt.protocol.generation import HunterGeneration
 from hunter_btt.protocol.notifications import decode_countdown
 from hunter_btt.protocol.second_generation import parse_ff82
@@ -22,12 +22,15 @@ FF8A_TEN_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 0A 00 00 0
 class FakeClient:
     def __init__(self):
         self.writes = []
+        self.on_write = None
 
     def characteristic_handle(self, uuid):
         return 31 if uuid == ZONE1_CONFIG_UUID else 25
 
     async def write(self, uuid, payload, response=None):
         self.writes.append((uuid, bytes(payload), response))
+        if self.on_write is not None:
+            await self.on_write(uuid, bytes(payload))
 
 
 class FakeConnection:
@@ -47,6 +50,20 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         connection = FakeConnection()
         engine = HunterTransactionEngine(connection)
         engine.set_generation(HunterGeneration.SECOND)
+
+        async def emit_controller_confirmation(uuid, payload):
+            if uuid == COMMAND_UUID and payload == START_ARM_PACKET:
+                await engine.notification(COUNTDOWN_UUID, FF8A_TEN_SECONDS)
+                await engine.notification(NOTIFY_UUID, FF82_ZONE1_STARTED)
+            elif uuid == COMMAND_UUID and payload == STOP_PACKET:
+                await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
+
+        connection.client.on_write = emit_controller_confirmation
+
+        # Seed stale stopped/countdown values from before START. They must not
+        # satisfy the post-ARM confirmation waiters.
+        await engine.notification(COUNTDOWN_UUID, FF8A_TEN_SECONDS)
+        await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
 
         # Issue the real transaction sequence under test.
         await engine.start_zone(1, 10)
@@ -69,10 +86,16 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(started.zone1_state, 0x05)
         self.assertEqual(started.zone2_state, 0x01)
 
-        # Discard the start event so stop must be checked against a fresh FF82.
-        engine.clear_notification(NOTIFY_UUID)
-        await engine.stop()
+        # Seed a stopped-state cache entry before STOP. The STOP waiter must
+        # still require a newer FF82 notification after the command write.
         await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
+        stop_sequence = engine._notification_sequence[NOTIFY_UUID]
+        await engine.stop()
+        self.assertEqual(
+            engine._notification_sequence[NOTIFY_UUID],
+            stop_sequence + 1,
+        )
+        # STOP itself must wait for a fresh FF82 notification emitted by the fake controller.
 
         stopped = parse_ff82(
             await engine.wait_for_notification(NOTIFY_UUID, timeout=0.1)

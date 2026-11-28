@@ -31,7 +31,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class HunterRuntimeNumber(HunterEntity, NumberEntity):
     """Manual runtime for Zone 1."""
 
-    _attr_name = "Manual Runtime"
+    _attr_name = "Manual Runtime Setting"
     _attr_native_min_value = 1
     _attr_native_max_value = 60
     _attr_native_step = 1
