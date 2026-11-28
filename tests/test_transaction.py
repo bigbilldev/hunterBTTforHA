@@ -116,11 +116,13 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.engine.set_generation(HunterGeneration.SECOND)
 
         self.requested_runtime = 0
+        self.requested_zone = 1
 
         async def emit_confirmation(uuid, payload):
             if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
+                self.requested_zone = 1 if uuid == ZONE1_CONFIG_UUID else 2
                 return
             if uuid != COMMAND_UUID:
                 return
@@ -135,10 +137,13 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                     COUNTDOWN_UUID,
                     bytes(countdown_payload),
                 )
-                await self.engine.notification(
-                    NOTIFY_UUID,
-                    bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00"),
+                status_payload = bytearray.fromhex(
+                    "01 00 01 01 01 00 01 01 00 00 05 01 80 00"
                 )
+                if self.requested_zone == 2:
+                    status_payload[10] = 0x01
+                    status_payload[11] = 0x05
+                await self.engine.notification(NOTIFY_UUID, bytes(status_payload))
             elif payload == STOP_PACKET:
                 await self.engine.notification(
                     NOTIFY_UUID,
