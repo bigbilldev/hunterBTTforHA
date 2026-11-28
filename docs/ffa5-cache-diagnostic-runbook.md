@@ -22,7 +22,12 @@ watering behavior.
 
 The button is deliberately separate from normal startup. It refuses to run
 when the integration is disconnected, the controller is not second-generation,
-or the integration reports an active watering run.
+or the integration reports an active watering run. Before clearing either
+cache, it also reads live FF82 status and requires both zones to report the
+captured stopped-state value `0x01`. If FF82 cannot be read or either zone
+reports another state, the diagnostic aborts without disconnecting. This live
+check protects against watering started locally at the controller, which may
+not be reflected in Home Assistant's local state.
 
 ## What is cleared
 
