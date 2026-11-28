@@ -473,7 +473,7 @@ class HunterTransactionEngine:
                 status_payload = await ff82_waiter.wait(timeout=8.0)
                 status = parse_ff82(status_payload)
                 zone_state = status.zone1_state if zone == 1 else status.zone2_state
-                if zone_state == 0x01:
+                if zone_state != 0x05:
                     raise TransactionError(
                         f"FF82 did not confirm Zone {zone} running after START."
                     )
