@@ -5,31 +5,30 @@ from types import SimpleNamespace
 
 from hunter_btt.number import HunterRuntimeNumber, minutes_to_seconds
 
-from hunter_btt.sensor import HunterSensor, SENSORS, seconds_to_minutes
+from hunter_btt.sensor import HunterSensor, SENSORS, format_duration
 
 
 class RuntimeUnitTests(unittest.TestCase):
-    def test_manual_runtime_seconds_display_as_minutes(self):
-        self.assertEqual(seconds_to_minutes(600), 10)
-        self.assertEqual(seconds_to_minutes(90), 1.5)
+    def test_duration_formats_minutes_and_seconds(self):
+        self.assertEqual(format_duration(600), "10:00")
+        self.assertEqual(format_duration(90), "01:30")
+        self.assertEqual(format_duration(1), "00:01")
+        self.assertEqual(format_duration(3600), "60:00")
 
-    def test_remaining_time_seconds_display_as_minutes(self):
-        self.assertEqual(seconds_to_minutes(600), 10)
-        self.assertEqual(seconds_to_minutes(1), 0.02)
 
     def test_manual_runtime_sensor_exposes_minutes(self):
         entity = SimpleNamespace(
             entity_description=SENSORS[2],
             coordinator=SimpleNamespace(zone_runtime=lambda zone: 900),
         )
-        self.assertEqual(HunterSensor.native_value.fget(entity), 15)
+        self.assertEqual(HunterSensor.native_value.fget(entity), "15:00")
 
     def test_remaining_time_sensor_exposes_minutes(self):
         entity = SimpleNamespace(
             entity_description=SENSORS[1],
             coordinator=SimpleNamespace(data={"remaining_seconds": 420}),
         )
-        self.assertEqual(HunterSensor.native_value.fget(entity), 7)
+        self.assertEqual(HunterSensor.native_value.fget(entity), "07:00")
 
     def test_number_entity_exposes_manual_runtime_in_minutes(self):
         entity = SimpleNamespace(
@@ -38,9 +37,10 @@ class RuntimeUnitTests(unittest.TestCase):
         self.assertEqual(HunterRuntimeNumber.native_value.fget(entity), 20)
 
     def test_invalid_seconds_value_is_not_displayed(self):
-        self.assertIsNone(seconds_to_minutes(None))
-        self.assertIsNone(seconds_to_minutes(True))
-        self.assertIsNone(seconds_to_minutes("600"))
+        self.assertIsNone(format_duration(None))
+        self.assertIsNone(format_duration(True))
+        self.assertIsNone(format_duration("600"))
+        self.assertIsNone(format_duration(-1))
 
     def test_minutes_are_converted_to_seconds_for_ble_commands(self):
         self.assertEqual(minutes_to_seconds(10), 600)
@@ -48,8 +48,8 @@ class RuntimeUnitTests(unittest.TestCase):
         self.assertEqual(minutes_to_seconds(60), 3600)
 
     def test_home_assistant_entities_advertise_minutes(self):
-        self.assertEqual(SENSORS[1].native_unit_of_measurement, "min")
-        self.assertEqual(SENSORS[2].native_unit_of_measurement, "min")
+        self.assertIsNone(SENSORS[1].native_unit_of_measurement)
+        self.assertIsNone(SENSORS[2].native_unit_of_measurement)
 
         # Home Assistant wraps _attr_* class attributes in descriptors.
         # Assert the public entity properties on a real entity instance.
