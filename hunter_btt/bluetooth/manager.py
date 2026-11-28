@@ -476,6 +476,23 @@ class HunterBLEManager:
                 "The GATT cache diagnostic is blocked while watering is active."
             )
 
+        # Also inspect the controller's live FF82 state. HA's local state can
+        # lag a valve operation initiated directly at the controller.
+        try:
+            live_status = parse_ff82(await self.transaction.read(NOTIFY_UUID))
+        except Exception as err:
+            raise HunterManagerError(
+                "Unable to verify that both zones are stopped; "
+                "refusing to disconnect for the GATT cache diagnostic."
+            ) from err
+        if live_status.zone1_state != 0x01 or live_status.zone2_state != 0x01:
+            raise HunterManagerError(
+                "The controller does not report both zones stopped "
+                f"(zone1_state=0x{live_status.zone1_state:02X}, "
+                f"zone2_state=0x{live_status.zone2_state:02X}); "
+                "refusing to disconnect for the GATT cache diagnostic."
+            )
+
         _LOGGER.warning(
             "Hunter explicit FFA5 GATT cache diagnostic starting: address=%s; "
             "the controller will be disconnected and reconnected once",
