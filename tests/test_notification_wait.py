@@ -34,6 +34,26 @@ class NotificationWaitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await waiter, payload)
 
+    async def test_fresh_wait_ignores_older_cached_notification(self):
+        engine = HunterTransactionEngine(None)
+        stale = b"old"
+        fresh = b"new"
+        await engine.notification(NOTIFY_UUID, stale)
+        cursor = engine._notification_sequence[NOTIFY_UUID]
+
+        waiter = asyncio.create_task(
+            engine.wait_for_notification(
+                NOTIFY_UUID,
+                timeout=0.5,
+                after_sequence=cursor,
+            )
+        )
+        await asyncio.sleep(0)
+        self.assertFalse(waiter.done())
+        await engine.notification(NOTIFY_UUID, fresh)
+
+        self.assertEqual(await waiter, fresh)
+
     async def test_clear_discards_stale_notification(self):
         engine = HunterTransactionEngine(None)
         await engine.notification(NOTIFY_UUID, b"stale")
