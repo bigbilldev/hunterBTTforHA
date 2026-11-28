@@ -248,7 +248,7 @@ class HunterTransactionEngine:
                 sequence,
                 len(value),
                 value.hex(" "),
-                event is not None,
+                event is not None or bool(self._notification_waiters.get(key)),
                 last_write_id,
                 last_write_command,
                 last_write_age_ms,
