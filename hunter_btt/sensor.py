@@ -32,6 +32,15 @@ def format_duration(value: object) -> str | None:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def format_valve_state(value: object) -> str:
+    """Format an FF82 zone state as controller-reported valve state."""
+    if value == 0x05:
+        return "Open"
+    if value == 0x01:
+        return "Closed"
+    return "Unknown"
+
+
 @dataclass(frozen=True, kw_only=True)
 class HunterSensorDescription(SensorEntityDescription):
     """Description of a Hunter BTT sensor."""
@@ -61,6 +70,20 @@ SENSORS = (
         icon="mdi:timer-outline",
         zone=1,
     ),
+    HunterSensorDescription(
+        key="zone1_valve_state",
+        name="Zone 1 Valve State",
+        value_key="zone1_valve_state",
+        icon="mdi:valve",
+        zone=1,
+    ),
+    HunterSensorDescription(
+        key="zone2_valve_state",
+        name="Zone 2 Valve State",
+        value_key="zone2_valve_state",
+        icon="mdi:valve",
+        zone=2,
+    ),
 )
 
 
@@ -86,9 +109,13 @@ class HunterSensor(HunterEntity, SensorEntity):
 
         description = self.entity_description
 
-        if description.zone is not None:
+        if description.value_key == "runtime":
             return format_duration(
-                self.coordinator.zone_runtime(description.zone)
+                self.coordinator.zone_runtime(description.zone or 1)
+            )
+        if description.value_key.endswith("_valve_state"):
+            return format_valve_state(
+                self.coordinator.data.get(description.value_key)
             )
 
         value = self.coordinator.data.get(description.value_key)
@@ -98,3 +125,11 @@ class HunterSensor(HunterEntity, SensorEntity):
         if description.value_key == "remaining_seconds":
             return format_duration(value)
         return value
+
+    @property
+    def extra_state_attributes(self):
+        """Expose the raw FF82 byte behind a displayed valve state."""
+        key = self.entity_description.value_key
+        if key.endswith("_valve_state"):
+            return {"ff82_state_code": self.coordinator.data.get(key)}
+        return None

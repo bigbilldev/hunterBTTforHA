@@ -67,6 +67,37 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["remaining_seconds"], 0)
         self.assertEqual(notified[-1], 0)
 
+    async def test_ff82_updates_per_zone_controller_valve_state(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState()
+        manager._listeners = set()
+        manager._state_callback = None
+        notified = []
+        manager.add_listener(
+            lambda state: notified.append(
+                (state.get("zone1_valve_state"), state.get("zone2_valve_state"))
+            )
+        )
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00"),
+        )
+
+        self.assertEqual(manager.state["zone1_valve_state"], 0x05)
+        self.assertEqual(manager.state["zone2_valve_state"], 0x01)
+        self.assertEqual(notified, [(0x05, 0x01)])
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+        )
+
+        self.assertEqual(manager.state["zone1_valve_state"], 0x01)
+        self.assertEqual(manager.state["zone2_valve_state"], 0x01)
+        self.assertEqual(notified[-1], (0x01, 0x01))
+
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager.transaction = HunterTransactionEngine(None)

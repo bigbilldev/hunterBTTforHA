@@ -239,7 +239,7 @@ class HunterTransactionEngine:
                 if self._last_ff83_write_at is not None
                 else None
             )
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Hunter %s notification cached at=%s sequence=%d payload_len=%d "
                 "payload=%s waiter_registered=%s last_ff83_write_id=%s "
                 "last_ff83_command=%s last_ff83_write_age_ms=%s",

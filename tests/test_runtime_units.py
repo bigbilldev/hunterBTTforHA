@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from hunter_btt.number import HunterRuntimeNumber, minutes_to_seconds
 
-from hunter_btt.sensor import HunterSensor, SENSORS, format_duration
+from hunter_btt.sensor import HunterSensor, SENSORS, format_duration, format_valve_state
 
 
 class RuntimeUnitTests(unittest.TestCase):
@@ -15,6 +15,25 @@ class RuntimeUnitTests(unittest.TestCase):
         self.assertEqual(format_duration(1), "00:01")
         self.assertEqual(format_duration(3600), "60:00")
 
+
+    def test_controller_valve_state_formats_open_closed_and_unknown(self):
+        self.assertEqual(format_valve_state(0x05), "Open")
+        self.assertEqual(format_valve_state(0x01), "Closed")
+        self.assertEqual(format_valve_state(None), "Unknown")
+        self.assertEqual(format_valve_state(0x17), "Unknown")
+
+    def test_per_zone_valve_sensor_exposes_raw_ff82_code(self):
+        entity = SimpleNamespace(
+            entity_description=next(
+                item for item in SENSORS if item.value_key == "zone1_valve_state"
+            ),
+            coordinator=SimpleNamespace(data={"zone1_valve_state": 0x05}),
+        )
+        self.assertEqual(HunterSensor.native_value.fget(entity), "Open")
+        self.assertEqual(
+            HunterSensor.extra_state_attributes.fget(entity),
+            {"ff82_state_code": 0x05},
+        )
 
     def test_manual_runtime_sensor_exposes_minutes(self):
         entity = SimpleNamespace(

@@ -13,6 +13,8 @@ class HunterState(dict[str, Any]):
             battery=None,
             running=False,
             active_zone=0,
+            zone1_valve_state=None,
+            zone2_valve_state=None,
             remaining_seconds=0,
             protocol_initialized=False,
             zones={1: {"runtime": 600}, 2: {"runtime": 600}},

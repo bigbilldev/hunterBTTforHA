@@ -177,6 +177,48 @@ class HunterBLEManager:
             )
         return level
 
+    def _apply_ff82_status(self, status) -> bool:
+        """Apply controller-reported per-zone state from an FF82 record."""
+        changed = False
+        for zone, zone_state in (
+            (1, status.zone1_state),
+            (2, status.zone2_state),
+        ):
+            key = f"zone{zone}_valve_state"
+            if self.state.get(key) != zone_state:
+                self.state[key] = zone_state
+                changed = True
+
+        zone1_running = status.zone1_state == 0x05
+        zone2_running = status.zone2_state == 0x05
+        if zone1_running or zone2_running:
+            active_zone = 1 if zone1_running else 2
+            if not self.state.get("running") or self.state.get("active_zone") != active_zone:
+                self.state["running"] = True
+                self.state["active_zone"] = active_zone
+                changed = True
+        elif status.zone1_state == 0x01 and status.zone2_state == 0x01:
+            if self.state.get("running") or self.state.get("active_zone") != 0:
+                self.state["running"] = False
+                self.state["active_zone"] = 0
+                self.state["remaining_seconds"] = 0
+                changed = True
+
+        if changed:
+            def state_label(value: int) -> str:
+                if value == 0x05:
+                    return "open/running"
+                if value == 0x01:
+                    return "closed/stopped"
+                return f"unknown(0x{value:02x})"
+
+            _LOGGER.info(
+                "Hunter FF82 zone state changed: zone1=%s zone2=%s",
+                state_label(status.zone1_state),
+                state_label(status.zone2_state),
+            )
+        return changed
+
     async def _handle_notification(self, uuid: str, payload: bytes) -> None:
         """Cache protocol notifications and publish live watering state."""
         key = str(uuid).strip().lower()
@@ -202,22 +244,7 @@ class HunterBLEManager:
                 _LOGGER.warning("Ignoring malformed Hunter FF82 notification: %s", err)
                 return
 
-            zone1_running = status.zone1_state == 0x05
-            zone2_running = status.zone2_state == 0x05
-            changed = False
-            if zone1_running or zone2_running:
-                active_zone = 1 if zone1_running else 2
-                if not self.state.get("running") or self.state.get("active_zone") != active_zone:
-                    self.state["running"] = True
-                    self.state["active_zone"] = active_zone
-                    changed = True
-            elif status.zone1_state == 0x01 and status.zone2_state == 0x01:
-                if self.state.get("running") or self.state.get("active_zone") != 0:
-                    self.state["running"] = False
-                    self.state["active_zone"] = 0
-                    self.state["remaining_seconds"] = 0
-                    changed = True
-            if changed:
+            if self._apply_ff82_status(status):
                 await self._notify_state_changed()
             return
 
@@ -460,6 +487,9 @@ class HunterBLEManager:
                 )
 
             status = parse_ff82(await self.transaction.read(NOTIFY_UUID))
+            # The initial FF82 read gives the UI a per-zone state before the
+            # next live notification arrives.
+            self._apply_ff82_status(status)
             current_config = parse_ff83(
                 await self.transaction.read(COMMAND_UUID)
             )
