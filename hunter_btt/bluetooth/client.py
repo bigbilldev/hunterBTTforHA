@@ -10,8 +10,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from datetime import datetime, timezone
-
 from bleak.exc import BleakError
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.descriptor import BleakGATTDescriptor
@@ -35,32 +33,6 @@ from ..protocol.uuids import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-_ESPHOME_BACKEND_LOGGER = "bleak_esphome.backend.client"
-
-
-class _GattCacheSourceHandler(logging.Handler):
-    """Capture bleak-esphome's authoritative host-cache hit/miss diagnostic."""
-
-    def __init__(self, address: str) -> None:
-        super().__init__(level=logging.DEBUG)
-        self._address = address.upper()
-        self.source: str | None = None
-
-    def emit(self, record: logging.LogRecord) -> None:
-        message = record.getMessage()
-        if self._address not in message.upper():
-            return
-        if "Cached services hit" in message:
-            self.source = "host_lru_cache_hit"
-        elif "Cached services miss" in message:
-            self.source = "proxy_fresh_gatt_discovery"
-        else:
-            return
-        _LOGGER.info(
-            "Hunter ESPHome GATT service source=%s backend_detail=%s",
-            self.source,
-            message,
-        )
 
 
 class HunterBLEClient:
@@ -78,7 +50,6 @@ class HunterBLEClient:
         self._notification_callback = None
         self._notification_status: dict[str, str] = {}
         self._recovered_characteristics: dict[str, BleakGATTCharacteristic] = {}
-        self._last_service_cache_source: str | None = None
 
     @property
     def connected(self) -> bool:
@@ -92,71 +63,6 @@ class HunterBLEClient:
             str(service.uuid).strip().lower()
             for service in self._client.services
         }
-
-    @property
-    def gatt_inventory(self) -> list[dict[str, object]]:
-        """Return every discovered characteristic with handle and properties."""
-        if self._client is None:
-            return []
-        inventory: list[dict[str, object]] = []
-        for service in self._client.services:
-            service_uuid = str(service.uuid).strip().lower()
-            for characteristic in service.characteristics:
-                inventory.append(
-                    {
-                        "service_uuid": service_uuid,
-                        "uuid": str(characteristic.uuid).strip().lower(),
-                        "handle": getattr(characteristic, "handle", None),
-                        "properties": sorted(
-                            str(prop).strip().lower()
-                            for prop in characteristic.properties
-                        ),
-                        "descriptors": [
-                            {
-                                "uuid": str(descriptor.uuid).strip().lower(),
-                                "handle": getattr(descriptor, "handle", None),
-                            }
-                            for descriptor in (getattr(characteristic, "descriptors", ()) or ())
-                        ],
-                    }
-                )
-        for uuid, characteristic in self._recovered_characteristics.items():
-            if not any(item["uuid"] == uuid for item in inventory):
-                inventory.append(
-                    {
-                        "service_uuid": str(characteristic.service_uuid).strip().lower(),
-                        "uuid": uuid,
-                        "handle": characteristic.handle,
-                        "properties": sorted(str(prop).strip().lower() for prop in characteristic.properties),
-                        "descriptors": [
-                            {"uuid": str(item.uuid).strip().lower(), "handle": item.handle}
-                            for item in characteristic.descriptors
-                        ],
-                        "recovered_from_declaration": True,
-                    }
-                )
-        return sorted(
-            inventory,
-            key=lambda item: (
-                str(item["service_uuid"]),
-                item["handle"] if isinstance(item["handle"], int) else -1,
-                str(item["uuid"]),
-            ),
-        )
-
-    @property
-    def writable_characteristics(self) -> list[dict[str, object]]:
-        """Return discovered characteristics that advertise a write property."""
-        return [
-            item
-            for item in self.gatt_inventory
-            if {"write", "write-without-response"} & set(item["properties"])
-        ]
-
-    @property
-    def notification_status(self) -> dict[str, str]:
-        """Return the latest per-characteristic notification subscription result."""
-        return dict(self._notification_status)
 
     @property
     def characteristic_uuids(self) -> set[str]:
@@ -233,26 +139,18 @@ class HunterBLEClient:
             self._recovered_characteristics = {}
             device = await self._resolve_device()
             try:
-                self._client = await self._establish_connection_with_cache_diagnostics(
+                self._client = await establish_connection(
+                    BleakClientWithServiceCache,
                     device,
                     name=f"Hunter BTT - {self._address}",
                     use_services_cache=True,
                 )
-                self._log_backend_ffa5_inventory()
-                self._log_gatt_inventory()
                 await self._recover_misclassified_characteristic(CLIENT_ID_UUID)
-                self._log_gatt_inventory()
-
-                # FFA5 is mandatory for the Android 6.1.49 FF81 serializer.
-                # Android's database has FFA5 at value handle 0x0064, between
-                # declaration 0x0063 and CCCD 0x0065. HA must not proceed using
-                # an incomplete cached service collection.
                 if (
                     SECOND_SERVICE_UUID in self.service_uuids
                     and self.characteristic_object(CLIENT_ID_UUID) is None
                 ):
                     await self._refresh_gatt_services()
-                    self._log_gatt_inventory()
             except Exception:
                 active_client = self._client
                 self._client = None
@@ -267,199 +165,6 @@ class HunterBLEClient:
                             exc_info=True,
                         )
                 raise
-
-    async def _establish_connection_with_cache_diagnostics(
-        self,
-        device,
-        *,
-        name: str,
-        use_services_cache: bool,
-    ):
-        """Connect while surfacing bleak-esphome's actual service-cache source.
-
-        bleak-esphome emits an explicit DEBUG record for each service-table
-        lookup: "Cached services hit" means its host LRU was used; "Cached
-        services miss" means it requested the GATT table from the ESPHome
-        proxy. Capture only this device's record and re-emit it at INFO.
-        """
-        backend_logger = logging.getLogger(_ESPHOME_BACKEND_LOGGER)
-        previous_level = backend_logger.level
-        handler = _GattCacheSourceHandler(self._address)
-        backend_logger.addHandler(handler)
-        if not backend_logger.isEnabledFor(logging.DEBUG):
-            backend_logger.setLevel(logging.DEBUG)
-        try:
-            client = await establish_connection(
-                BleakClientWithServiceCache,
-                device,
-                name=name,
-                use_services_cache=use_services_cache,
-            )
-        finally:
-            backend_logger.removeHandler(handler)
-            backend_logger.setLevel(previous_level)
-
-        self._last_service_cache_source = handler.source
-        if handler.source is None:
-            _LOGGER.warning(
-                "Hunter ESPHome GATT service source=not_reported; "
-                "bleak-esphome did not emit its Cached services hit/miss "
-                "diagnostic for address=%s",
-                self._address,
-            )
-        return client
-
-    def _log_backend_ffa5_inventory(self) -> None:
-        """Log the native backend's classification around FFA5 handles 0x63-0x65."""
-        if self._client is None:
-            return
-
-        services = getattr(self._client, "services", None)
-        characteristics = [
-            (service, characteristic)
-            for service in (services or ())
-            for characteristic in (getattr(service, "characteristics", ()) or ())
-        ]
-        characteristic_count = len(characteristics)
-        window: list[dict[str, object]] = []
-        ffa5_characteristics: list[dict[str, object]] = []
-        for service, characteristic in characteristics:
-            characteristic_uuid = str(characteristic.uuid).strip().lower()
-            characteristic_handle = getattr(characteristic, "handle", None)
-            if isinstance(characteristic_handle, int) and 0x0060 <= characteristic_handle <= 0x0068:
-                window.append(
-                    {
-                        "kind": "characteristic",
-                        "uuid": characteristic_uuid,
-                        "handle": characteristic_handle,
-                        "service_uuid": str(service.uuid).strip().lower(),
-                    }
-                )
-            if characteristic_uuid == CLIENT_ID_UUID:
-                ffa5_characteristics.append(
-                    {"uuid": characteristic_uuid, "handle": characteristic_handle}
-                )
-            for descriptor in (getattr(characteristic, "descriptors", ()) or ()):
-                descriptor_handle = getattr(descriptor, "handle", None)
-                if isinstance(descriptor_handle, int) and 0x0060 <= descriptor_handle <= 0x0068:
-                    window.append(
-                        {
-                            "kind": "descriptor",
-                            "uuid": str(descriptor.uuid).strip().lower(),
-                            "handle": descriptor_handle,
-                            "parent_uuid": characteristic_uuid,
-                            "parent_handle": characteristic_handle,
-                        }
-                    )
-
-        declaration = next(
-            (item for item in window if item["handle"] == 0x0063),
-            None,
-        )
-        ffa5_descriptor = next(
-            (
-                item for item in window
-                if item["handle"] == 0x0064
-                and item["kind"] == "descriptor"
-                and item["uuid"] == CLIENT_ID_UUID
-            ),
-            None,
-        )
-        cccd = next(
-            (
-                item for item in window
-                if item["handle"] == 0x0065
-                and item["kind"] == "descriptor"
-                and item["uuid"] == "00002902-0000-1000-8000-00805f9b34fb"
-            ),
-            None,
-        )
-        parent = (
-            {
-                "uuid": ffa5_descriptor["parent_uuid"],
-                "handle": ffa5_descriptor["parent_handle"],
-            }
-            if ffa5_descriptor is not None
-            else None
-        )
-        backend = getattr(self._client, "_backend", None)
-        backend_name = type(backend or self._client).__qualname__
-        feature_flags = getattr(backend, "_feature_flags", None)
-        device_info = getattr(backend, "_device_info", None)
-        proxy_version = getattr(device_info, "esphome_version", None)
-        _LOGGER.warning(
-            "Hunter ESPHome native GATT view: service_cache_source=%s "
-            "backend=%s proxy_esphome_version=%s feature_flags=%s "
-            "characteristic_count=%d FFA5_characteristic=%s "
-            "declaration_handle_0x0063=%s FFA5_descriptor_handle_0x0064=%s "
-            "CCCD_descriptor_handle_0x0065=%s FFA1_parent=%s handle_window=%s",
-            self._last_service_cache_source or "unknown",
-            backend_name,
-            proxy_version,
-            feature_flags,
-            characteristic_count,
-            ffa5_characteristics or None,
-            declaration,
-            ffa5_descriptor,
-            cccd,
-            parent,
-            window,
-        )
-
-    async def clear_gatt_caches(self) -> None:
-        """Explicitly clear host and ESPHome-proxy GATT caches once.
-
-        The supported bleak-esphome clear_cache() extension clears the local
-        service and MTU LRU entries and, when CACHE_CLEARING is advertised,
-        invokes APIClient.bluetooth_device_clear_cache() on the ESPHome proxy.
-        Do not call the proxy method separately: doing so would clear the same
-        on-device cache twice.
-        """
-        active_client = self._client
-        if active_client is None or not active_client.is_connected:
-            raise BleakError("Cannot clear Hunter GATT caches while disconnected.")
-
-        backend = getattr(active_client, "_backend", None)
-        feature_flags = getattr(backend, "_feature_flags", None)
-        try:
-            from aioesphomeapi import BluetoothProxyFeature
-        except ImportError as err:
-            raise BleakError(
-                "aioesphomeapi is unavailable; cannot verify ESPHome cache-clear support."
-            ) from err
-
-        cache_clear_flag = BluetoothProxyFeature.CACHE_CLEARING.value
-        proxy_cache_clear_supported = (
-            isinstance(feature_flags, int)
-            and bool(feature_flags & cache_clear_flag)
-        )
-        if not proxy_cache_clear_supported:
-            raise BleakError(
-                "ESPHome proxy does not advertise CACHE_CLEARING; "
-                "refusing a host-only cache clear because this diagnostic "
-                "requires both cache layers to be cleared."
-            )
-
-        clear_cache = getattr(active_client, "clear_cache", None)
-        if not callable(clear_cache):
-            raise BleakError(
-                "Active Bleak client does not expose the supported clear_cache() extension."
-            )
-
-        result = clear_cache()
-        if inspect.isawaitable(result):
-            result = await result
-        if not result:
-            raise BleakError(
-                "bleak-esphome clear_cache() did not confirm the combined host/proxy cache clear."
-            )
-
-        _LOGGER.warning(
-            "Hunter explicit GATT cache clear completed: host_service_lru=cleared "
-            "host_mtu_lru=cleared proxy_device_gatt_cache=cleared "
-            "proxy_api=bluetooth_device_clear_cache feature_flags=%s",
-            feature_flags,
-        )
 
     async def _refresh_gatt_services(self) -> None:
         """Clear a suspect GATT cache and reconnect once with fresh discovery.
@@ -504,17 +209,17 @@ class HunterBLEClient:
         # Re-resolve via Home Assistant so the ESPHome proxy's current BLE
         # device path is used, rather than carrying a potentially stale object.
         fresh_device = await self._resolve_device()
-        _LOGGER.warning(
+        _LOGGER.debug(
             "Hunter FFA5 missing after cached GATT discovery; retrying once "
             "with fresh service discovery (cache_cleared=%s)",
             cache_cleared,
         )
-        self._client = await self._establish_connection_with_cache_diagnostics(
+        self._client = await establish_connection(
+            BleakClientWithServiceCache,
             fresh_device,
             name=f"Hunter BTT - {self._address} (fresh GATT discovery)",
             use_services_cache=False,
         )
-        self._log_backend_ffa5_inventory()
         await self._recover_misclassified_characteristic(CLIENT_ID_UUID)
         if self.characteristic_object(CLIENT_ID_UUID) is None:
             _LOGGER.error(
@@ -641,99 +346,6 @@ class HunterBLEClient:
                 exc_info=True,
             )
             return False
-
-    def _log_gatt_inventory(self) -> None:
-        """Log GATT inventory and the Android FFA5 declaration/value/CCCD area."""
-        inventory = self.gatt_inventory
-        writable = self.writable_characteristics
-        ffa5 = next(
-            (item for item in inventory if item["uuid"] == CLIENT_ID_UUID),
-            None,
-        )
-        ff83 = next(
-            (item for item in inventory if item["uuid"] == COMMAND_UUID),
-            None,
-        )
-        _LOGGER.info(
-            "Hunter GATT discovery complete: services=%d characteristics=%d "
-            "writable=%d FF83=%s FFA5=%s",
-            len(self.service_uuids),
-            len(inventory),
-            len(writable),
-            "present" if ff83 else "missing",
-            "present" if ffa5 else "missing",
-        )
-        for item in inventory:
-            _LOGGER.debug(
-                "Hunter GATT characteristic service=%s uuid=%s handle=%s "
-                "properties=%s descriptors=%s",
-                item["service_uuid"],
-                item["uuid"],
-                item["handle"],
-                item["properties"],
-                item.get("descriptors", []),
-            )
-
-        handle_window = [
-            item for item in inventory
-            if isinstance(item.get("handle"), int)
-            and 0x0060 <= item["handle"] <= 0x0068
-        ]
-        descriptor_window = [
-            {
-                "characteristic_uuid": item["uuid"],
-                **descriptor,
-            }
-            for item in inventory
-            for descriptor in item.get("descriptors", [])
-            if isinstance(descriptor.get("handle"), int)
-            and 0x0060 <= descriptor["handle"] <= 0x0068
-        ]
-        _LOGGER.info(
-            "Hunter GATT FFA5 handle-window 0x0060-0x0068: "
-            "characteristics=%s descriptors=%s",
-            handle_window,
-            descriptor_window,
-        )
-        if ffa5 is None:
-            if SECOND_SERVICE_UUID in self.service_uuids:
-                _LOGGER.warning(
-                    "Hunter GATT discovery omitted FFA5. Android 6.1.49 exposes "
-                    "declaration=0x0063, value=0x0064, CCCD=0x0065; "
-                    "neighboring HA characteristics=%s",
-                    handle_window,
-                )
-        else:
-            value_handle = ffa5.get("handle")
-            descriptors = ffa5.get("descriptors", [])
-            cccd = next(
-                (
-                    descriptor for descriptor in descriptors
-                    if descriptor.get("uuid") == "00002902-0000-1000-8000-00805f9b34fb"
-                ),
-                None,
-            )
-            _LOGGER.info(
-                "Hunter FFA5 discovery details: declaration_handle=%s "
-                "value_handle=%s properties=%s cccd=%s",
-                value_handle - 1 if isinstance(value_handle, int) else None,
-                value_handle,
-                ffa5.get("properties"),
-                cccd,
-            )
-            if value_handle != 0x0064 or cccd is None or cccd.get("handle") != 0x0065:
-                _LOGGER.warning(
-                    "Hunter FFA5 GATT layout differs from Android 6.1.49 "
-                    "capture: expected declaration/value/CCCD=0x0063/0x0064/0x0065"
-                )
-
-        for item in writable:
-            _LOGGER.info(
-                "Hunter GATT writable characteristic uuid=%s handle=%s properties=%s",
-                item["uuid"],
-                item["handle"],
-                item["properties"],
-            )
 
     async def disconnect(self) -> None:
         async with self._lock:
