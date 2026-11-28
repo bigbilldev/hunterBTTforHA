@@ -53,6 +53,62 @@ class FFA5CacheClientTests(unittest.IsolatedAsyncioTestCase):
 
         active.clear_cache.assert_not_awaited()
 
+    async def test_native_inventory_logs_ffa5_descriptor_and_ffa1_parent(self):
+        descriptor_type = type(
+            "FakeDescriptor",
+            (),
+            {"uuid": "0000ffa5-0000-1000-8000-00805f9b34fb", "handle": 0x0064},
+        )
+        cccd_type = type(
+            "FakeDescriptor",
+            (),
+            {"uuid": "00002902-0000-1000-8000-00805f9b34fb", "handle": 0x0065},
+        )
+        declaration_type = type(
+            "FakeDescriptor",
+            (),
+            {"uuid": "00002803-0000-1000-8000-00805f9b34fb", "handle": 0x0063},
+        )
+        parent = type(
+            "FakeCharacteristic",
+            (),
+            {
+                "uuid": "0000ffa1-0000-1000-8000-00805f9b34fb",
+                "handle": 94,
+                "descriptors": [
+                    declaration_type(),
+                    descriptor_type(),
+                    cccd_type(),
+                ],
+            },
+        )()
+        service = type(
+            "FakeService",
+            (),
+            {
+                "uuid": "0000ff80-0000-1000-8000-00805f9b34fb",
+                "characteristics": [parent],
+            },
+        )()
+        backend = SimpleNamespace(
+            _feature_flags=255,
+            _device_info=SimpleNamespace(esphome_version="2026.11.0"),
+        )
+        active = SimpleNamespace(services=[service], _backend=backend)
+        client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
+        client._client = active
+        client._last_service_cache_source = "proxy_fresh_gatt_discovery"
+
+        with self.assertLogs("hunter_btt.bluetooth.client", level="WARNING") as logs:
+            client._log_backend_ffa5_inventory()
+
+        output = "\\n".join(logs.output)
+        self.assertIn("service_cache_source=proxy_fresh_gatt_discovery", output)
+        self.assertIn("characteristic_count=1", output)
+        self.assertIn("FFA5_descriptor_handle_0x0064", output)
+        self.assertIn("CCCD_descriptor_handle_0x0065", output)
+        self.assertIn("FFA1_parent={'uuid': '0000ffa1", output)
+
     async def test_cache_source_handler_identifies_hit_and_miss(self):
         handler = _GattCacheSourceHandler("AA:BB:CC:DD:EE:FF")
         hit = logging.LogRecord(
