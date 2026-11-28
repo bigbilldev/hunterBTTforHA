@@ -17,6 +17,7 @@ from hunter_btt.bluetooth.gatt_attributes import (
 from hunter_btt.protocol.uuids import CLIENT_ID_UUID
 
 CLIENT_ID = bytes.fromhex("FB F0 F5 77 94 4A")
+FFA5_ANDROID_DECLARATION = bytes.fromhex("12 64 00 A5 FF")
 
 
 def _descriptor_declaration(
@@ -75,12 +76,14 @@ class MisgroupedGattClient:
 
 
 class CharacteristicDeclarationParserTests(unittest.TestCase):
-    def test_parses_five_byte_16_bit_uuid(self):
+    def test_parses_exact_android_five_byte_ffa5_declaration(self):
+        # Android btsnoop: Read + Notify, value handle 0x0064, UUID 0xFFA5.
+        self.assertEqual(FFA5_ANDROID_DECLARATION, bytes((0x12, 0x64, 0x00, 0xA5, 0xFF)))
         parsed = parse_characteristic_declaration(
-            _descriptor_declaration(short=True), CLIENT_ID_UUID
+            FFA5_ANDROID_DECLARATION, CLIENT_ID_UUID
         )
-        self.assertEqual(parsed.uuid, normalize_uuid(CLIENT_ID_UUID))
-        self.assertEqual(parsed.value_handle, 0x0064)
+        self.assertEqual(parsed.uuid, "0000ffa5-0000-1000-8000-00805f9b34fb")
+        self.assertEqual(parsed.value_handle, 100)
         self.assertEqual(set(parsed.properties), {"read", "notify"})
 
     def test_parses_nineteen_byte_128_bit_uuid(self):
@@ -162,8 +165,8 @@ class GattAttributeRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(declaration_probe.properties, ["read"])
         self.assertIs(backend.read_gatt_char.await_args_list[1].args[0], characteristic)
 
-    async def test_reconstructs_ffa5_from_five_byte_declaration(self):
-        await self._assert_recovery(_descriptor_declaration(short=True))
+    async def test_reconstructs_ffa5_from_android_handles_99_100_101(self):
+        await self._assert_recovery(FFA5_ANDROID_DECLARATION)
 
     async def test_reconstructs_ffa5_from_nineteen_byte_declaration(self):
         await self._assert_recovery(_descriptor_declaration())
