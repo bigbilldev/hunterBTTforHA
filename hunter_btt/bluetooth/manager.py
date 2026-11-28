@@ -265,15 +265,10 @@ class HunterBLEManager:
                 if self._generation is HunterGeneration.SECOND
                 else None
             )
-            subscription_status = await self.client.subscribe(
+            await self.client.subscribe(
                 self._handle_notification,
                 notification_uuids=notification_uuids,
             )
-            _LOGGER.info(
-                "Hunter notification subscription results: %s",
-                subscription_status,
-            )
-
             if self._generation is HunterGeneration.SECOND:
                 await self._initialize_second_generation_if_supported()
             else:
