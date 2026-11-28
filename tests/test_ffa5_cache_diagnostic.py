@@ -2,8 +2,8 @@
 
 import logging
 import unittest
-from unittest.mock import AsyncMock
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from aioesphomeapi import BluetoothProxyFeature
 
@@ -102,7 +102,7 @@ class FFA5CacheClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("hunter_btt.bluetooth.client", level="WARNING") as logs:
             client._log_backend_ffa5_inventory()
 
-        output = "\\n".join(logs.output)
+        output = "\n".join(logs.output)
         self.assertIn("service_cache_source=proxy_fresh_gatt_discovery", output)
         self.assertIn("characteristic_count=1", output)
         self.assertIn("FFA5_descriptor_handle_0x0064", output)
