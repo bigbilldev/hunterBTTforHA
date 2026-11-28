@@ -173,7 +173,8 @@ class HunterBLEClient:
         """Return the exact characteristic object from the active GATT database."""
         target = str(uuid).strip().lower()
         if target in self._recovered_characteristics:
-            return self._recovered_characteristics[target]        if self._client is None:
+            return self._recovered_characteristics[target]
+        if self._client is None:
             return None
         for service in self._client.services:
             for characteristic in service.characteristics:
@@ -326,13 +327,14 @@ class HunterBLEClient:
             characteristic_uuid = str(characteristic.uuid).strip().lower()
             characteristic_handle = getattr(characteristic, "handle", None)
             if isinstance(characteristic_handle, int) and 0x0060 <= characteristic_handle <= 0x0068:
-                item = {
-                    "kind": "characteristic",
-                    "uuid": characteristic_uuid,
-                    "handle": characteristic_handle,
-                    "service_uuid": str(service.uuid).strip().lower(),
-                }
-                window.append(item)
+                window.append(
+                    {
+                        "kind": "characteristic",
+                        "uuid": characteristic_uuid,
+                        "handle": characteristic_handle,
+                        "service_uuid": str(service.uuid).strip().lower(),
+                    }
+                )
             if characteristic_uuid == CLIENT_ID_UUID:
                 ffa5_characteristics.append(
                     {"uuid": characteristic_uuid, "handle": characteristic_handle}
@@ -380,12 +382,21 @@ class HunterBLEClient:
             if ffa5_descriptor is not None
             else None
         )
+        backend = getattr(self._client, "_backend", None)
+        backend_name = type(backend or self._client).__qualname__
+        feature_flags = getattr(backend, "_feature_flags", None)
+        device_info = getattr(backend, "_device_info", None)
+        proxy_version = getattr(device_info, "esphome_version", None)
         _LOGGER.warning(
             "Hunter ESPHome native GATT view: service_cache_source=%s "
+            "backend=%s proxy_esphome_version=%s feature_flags=%s "
             "characteristic_count=%d FFA5_characteristic=%s "
             "declaration_handle_0x0063=%s FFA5_descriptor_handle_0x0064=%s "
             "CCCD_descriptor_handle_0x0065=%s FFA1_parent=%s handle_window=%s",
             self._last_service_cache_source or "unknown",
+            backend_name,
+            proxy_version,
+            feature_flags,
             characteristic_count,
             ffa5_characteristics or None,
             declaration,
@@ -556,6 +567,7 @@ class HunterBLEClient:
                 declaration_bytes.hex(" ").upper(),
             )
             parsed = parse_characteristic_declaration(declaration_bytes, target)
+
             # Validate the declaration against all three adjacent attributes
             # exposed by this connection's ESPHome-proxy GATT inventory.
             if candidate.declaration.handle != 0x0063:
@@ -754,7 +766,8 @@ class HunterBLEClient:
 
     async def write(
         self,
-        uuid: str,        payload: bytes,
+        uuid: str,
+        payload: bytes,
         *,
         response: bool | None = None,
     ) -> None:
@@ -1003,7 +1016,8 @@ class HunterBLEClient:
             # When REMOTE_CACHING is advertised, that backend writes CCCD 0x2902
             # using cccd_descriptor.handle (expected 0x0065 for FFA5).
             await active_client.start_notify(expected_characteristic, _callback)
-        except Exception:            if expected_uuid == CLIENT_ID_UUID:
+        except Exception:
+            if expected_uuid == CLIENT_ID_UUID:
                 _LOGGER.warning(
                     "Hunter FFA5 notify activation failed: characteristic_handle=%s "
                     "cccd_handle=%s backend=%s backend_feature_flags=%s "
