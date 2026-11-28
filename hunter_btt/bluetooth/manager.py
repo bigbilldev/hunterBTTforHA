@@ -177,7 +177,8 @@ class HunterBLEManager:
         return level
 
     async def _handle_notification(self, uuid: str, payload: bytes) -> None:
-        """Cache protocol notifications and update battery telemetry."""        key = str(uuid).strip().lower()
+        """Cache protocol notifications and update battery telemetry."""
+        key = str(uuid).strip().lower()
         value = bytes(payload)
         await self.transaction.notification(key, value)
 
@@ -356,7 +357,8 @@ class HunterBLEManager:
         await self.transaction.write(
             TIME_UUID,
             clock_payload,
-            response=True,        )
+            response=True,
+        )
         _LOGGER.debug("Hunter FF84 clock synchronization written")
 
     async def _initialize_second_generation(self) -> None:
