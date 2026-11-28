@@ -40,7 +40,7 @@ BUTTONS = (
         name="Clear Bluetooth GATT Caches",
         command="diagnostic_clear_gatt_cache",
         entity_category=EntityCategory.DIAGNOSTIC,
-        icon="mdi:bluetooth-refresh",
+        icon="mdi:cached",
     ),
 )
 
