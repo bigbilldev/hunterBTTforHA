@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
+from homeassistant.const import EntityCategory
 
 from .entity import HunterEntity
 
@@ -33,6 +34,13 @@ BUTTONS = (
         key="refresh",
         name="Refresh",
         command="refresh",
+    ),
+    HunterButtonDescription(
+        key="diagnostic_clear_gatt_cache",
+        name="Clear Bluetooth GATT Caches",
+        command="diagnostic_clear_gatt_cache",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:cached",
     ),
 )
 
@@ -74,3 +82,6 @@ class HunterButton(HunterEntity, ButtonEntity):
 
         elif command == "refresh":
             await self.coordinator.async_request_refresh()
+
+        elif command == "diagnostic_clear_gatt_cache":
+            await self.coordinator.manager.run_ffa5_cache_diagnostic()
