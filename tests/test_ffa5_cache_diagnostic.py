@@ -3,6 +3,7 @@
 import logging
 import unittest
 from unittest.mock import AsyncMock
+from types import SimpleNamespace
 
 from aioesphomeapi import BluetoothProxyFeature
 
@@ -13,6 +14,11 @@ from hunter_btt.bluetooth.client import (
 from hunter_btt.bluetooth.manager import HunterBLEManager, HunterManagerError
 from hunter_btt.models import HunterState
 from hunter_btt.protocol.generation import HunterGeneration
+from hunter_btt.protocol.uuids import NOTIFY_UUID
+
+
+FF82_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
+FF82_ZONE1_RUNNING = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 
 
 class FakeBackend:
@@ -87,8 +93,11 @@ class FFA5CacheManagerTests(unittest.IsolatedAsyncioTestCase):
         manager.client = type(
             "Client",
             (),
-            {"clear_gatt_caches": AsyncMock()},
+            {"clear_gatt_caches": AsyncMock(), "notification_status": {}, "gatt_inventory": []},
         )()
+        manager.transaction = SimpleNamespace(
+            read=AsyncMock(return_value=FF82_STOPPED)
+        )
         manager.disconnect = AsyncMock()
         manager.connect = AsyncMock()
         return manager
@@ -98,9 +107,21 @@ class FFA5CacheManagerTests(unittest.IsolatedAsyncioTestCase):
 
         await manager.run_ffa5_cache_diagnostic()
 
+        manager.transaction.read.assert_awaited_once_with(NOTIFY_UUID)
         manager.client.clear_gatt_caches.assert_awaited_once_with()
         manager.disconnect.assert_awaited_once_with()
         manager.connect.assert_awaited_once_with()
+
+    async def test_diagnostic_refuses_when_live_ff82_reports_a_running_zone(self):
+        manager = self._manager()
+        manager.transaction.read = AsyncMock(return_value=FF82_ZONE1_RUNNING)
+
+        with self.assertRaisesRegex(HunterManagerError, "both zones stopped"):
+            await manager.run_ffa5_cache_diagnostic()
+
+        manager.client.clear_gatt_caches.assert_not_awaited()
+        manager.disconnect.assert_not_awaited()
+        manager.connect.assert_not_awaited()
 
     async def test_diagnostic_refuses_to_interrupt_watering(self):
         manager = self._manager()
