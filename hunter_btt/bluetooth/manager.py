@@ -254,12 +254,6 @@ class HunterBLEManager:
                 BATTERY_LEVEL_UUID,
             ):
                 self.transaction.clear_notification(notification_uuid)
-            _LOGGER.info(
-                "Hunter Android 6.1.49 initialization: enable the nine captured "
-                "proprietary CCCDs, read the FFA5 client ID, write FF81, then "
-                "attempt FF84 clock sync and read/merge/write FF82/FF83 state. "
-                "FFA5 is a required FF81 input; no alternate UUID is assumed."
-            )
             notification_uuids = (
                 SECOND_GEN_INIT_NOTIFICATION_UUIDS
                 if self._generation is HunterGeneration.SECOND
@@ -353,7 +347,6 @@ class HunterBLEManager:
             clock_payload,
             response=True,
         )
-        _LOGGER.debug("Hunter FF84 clock synchronization written")
 
     async def _initialize_second_generation(self) -> None:
         """Read FFA5, build FF81, then initialize FF83 from FF82 status.
@@ -422,10 +415,6 @@ class HunterBLEManager:
                     err,
                 )
 
-            _LOGGER.info(
-                "Hunter initialization phase: FF84 clock attempt complete; "
-                "reading FF82 state before FF83 read/merge/write"
-            )
             status = parse_ff82(await self.transaction.read(NOTIFY_UUID))
             current_config = parse_ff83(
                 await self.transaction.read(COMMAND_UUID)
