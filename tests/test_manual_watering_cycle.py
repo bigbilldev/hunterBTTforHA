@@ -60,6 +60,11 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
 
         connection.client.on_write = emit_controller_confirmation
 
+        # Seed stale stopped/countdown values from before START. They must not
+        # satisfy the post-ARM confirmation waiters.
+        await engine.notification(COUNTDOWN_UUID, FF8A_TEN_SECONDS)
+        await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
+
         # Issue the real transaction sequence under test.
         await engine.start_zone(1, 10)
 
@@ -81,9 +86,15 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(started.zone1_state, 0x05)
         self.assertEqual(started.zone2_state, 0x01)
 
-        # Discard the start event so stop must be checked against a fresh FF82.
-        engine.clear_notification(NOTIFY_UUID)
+        # Seed a stopped-state cache entry before STOP. The STOP waiter must
+        # still require a newer FF82 notification after the command write.
+        await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
+        stop_sequence = engine._notification_sequence[NOTIFY_UUID]
         await engine.stop()
+        self.assertEqual(
+            engine._notification_sequence[NOTIFY_UUID],
+            stop_sequence + 1,
+        )
         # STOP itself must wait for a fresh FF82 notification emitted by the fake controller.
 
         stopped = parse_ff82(
