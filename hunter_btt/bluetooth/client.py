@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+
 from bleak.exc import BleakError
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.descriptor import BleakGATTDescriptor
@@ -265,12 +266,6 @@ class HunterBLEClient:
             declaration_bytes = bytes(
                 await self._client.read_gatt_char(declaration_probe)
             )
-            _LOGGER.info(
-                "Hunter GATT raw characteristic declaration handle=0x%04X "
-                "bytes=%s",
-                candidate.declaration.handle,
-                declaration_bytes.hex(" ").upper(),
-            )
             parsed = parse_characteristic_declaration(declaration_bytes, target)
 
             # Validate the declaration against all three adjacent attributes
@@ -321,18 +316,9 @@ class HunterBLEClient:
                 )
             self._recovered_characteristics[target] = characteristic
 
-            _LOGGER.warning(
-                "Hunter GATT recovered misclassified characteristic uuid=%s "
-                "declaration_handle=%s value_handle=%s properties=%s cccd_handle=%s "
-                "parent_characteristic=%s parent_handle=%s; "
-                "live value read is still required before FF81",
+            _LOGGER.info(
+                "Recovered Hunter characteristic %s from its declaration",
                 target,
-                candidate.declaration.handle,
-                characteristic.handle,
-                parsed.properties,
-                getattr(candidate.cccd, "handle", None),
-                candidate.parent_characteristic.uuid,
-                candidate.parent_characteristic.handle,
             )
             return True
         except Exception as err:
@@ -343,7 +329,6 @@ class HunterBLEClient:
                 getattr(candidate.declaration, "handle", None),
                 getattr(candidate.value_attribute, "handle", None),
                 err,
-                exc_info=True,
             )
             return False
 
@@ -470,8 +455,6 @@ class HunterBLEClient:
             )
         if self._notification_callback is None:
             raise BleakError("No Hunter notification callback registered.")
-
-        expected_uuid = str(expected_characteristic.uuid).strip().lower()
 
         def _callback(characteristic, data) -> None:
             received_uuid = str(characteristic.uuid).strip().lower()
