@@ -87,8 +87,10 @@ class CharacteristicDeclarationParserTests(unittest.TestCase):
         self.assertEqual(set(parsed.properties), {"read", "notify"})
 
     def test_parses_nineteen_byte_128_bit_uuid(self):
+        declaration = _descriptor_declaration()
+        self.assertEqual(len(declaration), 19)
         parsed = parse_characteristic_declaration(
-            _descriptor_declaration(), CLIENT_ID_UUID
+            declaration, CLIENT_ID_UUID
         )
         self.assertEqual(parsed.uuid, normalize_uuid(CLIENT_ID_UUID))
         self.assertEqual(parsed.value_handle, 0x0064)
