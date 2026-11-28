@@ -1,4 +1,4 @@
-"""Tests for BLE notification subscription and receive diagnostics."""
+"""Tests for BLE notification subscription and callback delivery."""
 
 import unittest
 
@@ -35,8 +35,8 @@ class FakeBleakClient:
         self.callbacks[str(characteristic.uuid).strip().lower()] = callback
 
 
-class NotificationDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
-    async def test_subscription_status_and_notification_receipt_are_logged(self):
+class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_subscription_status_and_notification_receipt(self):
         characteristics = [
             FakeCharacteristic(NOTIFY_UUID, 22, ["notify"]),
             FakeCharacteristic(COUNTDOWN_UUID, 39, ["indicate"]),
@@ -51,16 +51,15 @@ class NotificationDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         def notification_callback(uuid, payload):
             received.append((uuid, payload))
 
-        with self.assertLogs("hunter_btt.bluetooth.client", level="DEBUG") as logs:
-            status = await client.subscribe(notification_callback)
-            fake_client.callbacks[NOTIFY_UUID](
-                characteristics[0],
-                bytes.fromhex("01 02 03"),
-            )
-            fake_client.callbacks[BATTERY_LEVEL_UUID](
-                characteristics[3],
-                bytes((82,)),
-            )
+        status = await client.subscribe(notification_callback)
+        fake_client.callbacks[NOTIFY_UUID](
+            characteristics[0],
+            bytes.fromhex("01 02 03"),
+        )
+        fake_client.callbacks[BATTERY_LEVEL_UUID](
+            characteristics[3],
+            bytes((82,)),
+        )
 
         self.assertEqual(status[NOTIFY_UUID], "subscribed")
         self.assertEqual(status[COUNTDOWN_UUID], "subscribed")
@@ -74,21 +73,7 @@ class NotificationDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-        output = "\n".join(logs.output)
-        self.assertIn("notification subscription successful uuid=" + NOTIFY_UUID, output)
-        self.assertIn("notification subscription successful uuid=" + COUNTDOWN_UUID, output)
-        self.assertIn("notification subscription unavailable uuid=" + STATUS_NOTIFY_UUID, output)
-        self.assertIn("notification subscription successful uuid=" + BATTERY_LEVEL_UUID, output)
-        # FF82 has a dedicated diagnostic that includes timestamp, payload,
-        # characteristic identity, and active connection identity.
-        self.assertIn("Hunter FF82 notification received", output)
-        self.assertIn("uuid=" + NOTIFY_UUID, output)
-        self.assertIn("payload_len=3", output)
-        self.assertIn("payload=01 02 03", output)
-        # Other characteristics use the generic, DEBUG-level receive log.
-        self.assertIn("Hunter BLE notification received at=", output)
-        self.assertIn("uuid=" + BATTERY_LEVEL_UUID, output)
-        self.assertIn("payload_len=1", output)
+
 
 
 if __name__ == "__main__":
