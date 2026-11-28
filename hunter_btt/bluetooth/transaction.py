@@ -464,7 +464,7 @@ class HunterTransactionEngine:
                 await self.write(FF83_UUID, arm_payload, response=True)
                 countdown_payload = await ff8a_waiter.wait(timeout=8.0)
                 countdown = decode_countdown(countdown_payload)
-                if not max(1, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
+                if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
                     raise TransactionError(
                         "FF8A start confirmation was outside the expected "
                         f"runtime window: received={countdown.remaining_seconds}s "
