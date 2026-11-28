@@ -12,21 +12,6 @@ from hunter_btt.protocol.uuids import COMMAND_UUID
 class FakeConnection:
     def __init__(self, command_properties):
         self._command_properties = command_properties
-        self.gatt_inventory = [
-            {
-                "service_uuid": "0000ff80-0000-1000-8000-00805f9b34fb",
-                "uuid": "0000ffa0-0000-1000-8000-00805f9b34fb",
-                "handle": 25,
-                "properties": ["read", "write"],
-            },
-            {
-                "service_uuid": "0000ff80-0000-1000-8000-00805f9b34fb",
-                "uuid": "0000ffa1-0000-1000-8000-00805f9b34fb",
-                "handle": 26,
-                "properties": ["read", "write"],
-            },
-        ]
-
     def characteristic_properties(self, uuid):
         if uuid == COMMAND_UUID:
             return self._command_properties
