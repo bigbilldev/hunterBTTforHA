@@ -1,11 +1,11 @@
 """Tests for the explicit FFA5 GATT cache diagnostic."""
 
 import logging
+import sys
+import types
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
-from aioesphomeapi import BluetoothProxyFeature
+from unittest.mock import AsyncMock, patch
 
 from hunter_btt.bluetooth.client import (
     HunterBLEClient,
@@ -36,20 +36,33 @@ class FakeBleakClient:
 class FFA5CacheClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_clear_gatt_caches_calls_supported_clear_cache_once(self):
         client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
-        active = FakeBleakClient(BluetoothProxyFeature.CACHE_CLEARING.value)
+        # aioesphomeapi is a Home Assistant runtime dependency but is not
+        # installed by this repository's lightweight unit-test workflow.
+        # Supply only the feature-flag constant needed by this isolated test.
+        api_stub = types.ModuleType("aioesphomeapi")
+        api_stub.BluetoothProxyFeature = SimpleNamespace(
+            CACHE_CLEARING=SimpleNamespace(value=128)
+        )
+        active = FakeBleakClient(128)
         client._client = active
 
-        await client.clear_gatt_caches()
+        with patch.dict(sys.modules, {"aioesphomeapi": api_stub}):
+            await client.clear_gatt_caches()
 
         active.clear_cache.assert_awaited_once_with()
 
     async def test_clear_gatt_caches_refuses_host_only_clear(self):
         client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
+        api_stub = types.ModuleType("aioesphomeapi")
+        api_stub.BluetoothProxyFeature = SimpleNamespace(
+            CACHE_CLEARING=SimpleNamespace(value=128)
+        )
         active = FakeBleakClient(0)
         client._client = active
 
-        with self.assertRaisesRegex(Exception, "does not advertise CACHE_CLEARING"):
-            await client.clear_gatt_caches()
+        with patch.dict(sys.modules, {"aioesphomeapi": api_stub}):
+            with self.assertRaisesRegex(Exception, "does not advertise CACHE_CLEARING"):
+                await client.clear_gatt_caches()
 
         active.clear_cache.assert_not_awaited()
 
