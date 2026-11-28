@@ -179,3 +179,39 @@ the result of its notify-characteristic registration call. Do not work around
 this by writing handle 100 as if it were a CCCD, and do not make FFA5
 notification failure fatal while the live FFA5 read/FF81 initialization path
 continues to work.
+
+## Follow-up PR #31 hardware capture: 2026-11-28 12:48
+
+The latest log `Hunter Recent Log(20261128-204943).txt` confirms the
+backend-side classification with the new diagnostics:
+
+- Initial service discovery reports 45 characteristics and FFA5 missing.
+- Declaration recovery reads declaration handle `0x0063` as
+  `12 64 00 A5 FF`, reconstructs FFA5 at value handle `0x0064`, and finds
+  CCCD `0x0065`. The integration view then reports 46 characteristics.
+- The backend still reports 45 characteristics, no characteristic at handle
+  100, and descriptor handle 100 with UUID FFA5 owned by FFA1 at handle 94.
+- Descriptor handle 101 is UUID `0x2902`, also owned by FFA1 at handle 94.
+- FFA5 notify registration fails at handle 100 with GATT error 135
+  (Illegal parameter). This is the proxy registration stage, not the later
+  CCCD write.
+- FF82 and FF8A notification subscriptions both succeed, as do the other
+  proprietary notification subscriptions.
+- The FFA5 live-read/FF81 initialization sequence continues successfully:
+  the log records the FF81 initialization packet written using the FFA5 client
+  ID, followed by successful FF84 synchronization attempt and FF82/FF83 state
+  synchronization. Initialization completes normally.
+
+This capture confirms the integration-side recovery is working while the
+backend service view still classifies handles 100 and 101 as descriptors under
+FFA1. It does **not** identify whether the 45-characteristic backend view was
+served from bleak-esphome's host LRU cache or freshly requested from the
+ESPHome proxy; no host-cache hit/miss marker or explicit cache-clear event is
+present in the log. It therefore does not yet prove whether the stale
+classification originates in the host LRU or the proxy/ESP-IDF GATT cache.
+
+The only FF83 write in this capture is the initialization state-sync write
+(`command=OTHER`, `write_id=1`, one attempt). There are no START_ARM or STOP
+writes, and no watering-run FF82/FF8A state transitions in this log. This
+capture is therefore evidence for the FFA5 backend investigation, not a new
+manual watering or STOP test.
