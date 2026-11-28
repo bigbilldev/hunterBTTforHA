@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from hunter_btt.bluetooth.manager import HunterBLEManager
 from hunter_btt.models import HunterState
-from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID
+from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID, COUNTDOWN_UUID, NOTIFY_UUID
 from hunter_btt.bluetooth.transaction import HunterTransactionEngine
 
 
@@ -30,6 +30,57 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["battery"], 76)
         self.assertEqual(manager.state.battery, 76)
         self.assertEqual(manager.ensure_connected.await_count, 1)
+
+    async def test_ff8a_updates_remaining_time_and_ignores_completion_reset(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState({
+            "running": True,
+            "active_zone": 1,
+            "remaining_seconds": 20,
+        })
+        manager._listeners = set()
+        manager._state_callback = None
+        notified = []
+        manager.add_listener(lambda state: notified.append(state["remaining_seconds"]))
+
+        await manager._handle_notification(
+            COUNTDOWN_UUID,
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
+        )
+        self.assertEqual(manager.state["remaining_seconds"], 19)
+
+        # The controller returns to the programmed duration when the cycle
+        # completes; do not interpret that as a countdown increase.
+        await manager._handle_notification(
+            COUNTDOWN_UUID,
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
+        )
+        self.assertEqual(manager.state["remaining_seconds"], 19)
+        self.assertEqual(notified, [19])
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+        )
+        self.assertFalse(manager.state["running"])
+        self.assertEqual(manager.state["remaining_seconds"], 0)
+        self.assertEqual(notified[-1], 0)
+
+    async def test_ff82_running_notification_sets_active_zone(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState()
+        manager._listeners = set()
+        manager._state_callback = None
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00"),
+        )
+
+        self.assertTrue(manager.state["running"])
+        self.assertEqual(manager.state["active_zone"], 1)
 
     async def test_battery_notification_updates_state_and_listeners(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
