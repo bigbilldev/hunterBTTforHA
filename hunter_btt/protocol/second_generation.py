@@ -11,6 +11,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 
+# FF82 per-zone state values observed on the controller:
+# 0x01 = stopped/closed; 0x05 = manually running; 0x09 = running/open
+# in the additional live state reported in the field log.
+FF82_ZONE_ACTIVE_STATES = frozenset((0x05, 0x09))
+FF82_ZONE_CLOSED_STATES = frozenset((0x01,))
+
+
 def _require_length(payload: bytes, expected: int, characteristic: str) -> None:
     if len(payload) != expected:
         raise ValueError(
