@@ -13,6 +13,9 @@ FF82_UUID = "0000ff82-0000-1000-8000-00805f9b34fb"
 FF86_UUID = "0000ff86-0000-1000-8000-00805f9b34fb"
 FF8B_UUID = "0000ff8b-0000-1000-8000-00805f9b34fb"
 
+BTT_100_MODEL = "BTT-100"
+BTT_200_MODEL = "BTT-200"
+
 
 class HunterGeneration(str, Enum):
     """Supported protocol generations."""
@@ -79,8 +82,14 @@ def detect_generation(
 def detect_zone_count(
     characteristic_uuids: set[str] | None,
     generation: HunterGeneration,
+    device_name: str | None = None,
 ) -> int:
-    """Determine zone count from actual GATT characteristics."""
+    """Determine zone count from BTT model identity, falling back to GATT.
+
+    BTT-100 is a single-zone tap timer and BTT-200 is a two-zone tap timer.
+    The advertised model takes precedence over optional second-zone GATT
+    attributes so a BTT-100 is never exposed as a two-zone device.
+    """
     chars = {str(v).strip().lower() for v in (characteristic_uuids or set())}
 
     if generation is HunterGeneration.FIRST:
@@ -89,6 +98,14 @@ def detect_zone_count(
         return 1
 
     if generation is HunterGeneration.SECOND:
+        normalized_name = (device_name or "").strip().upper()
+        if normalized_name.startswith("HUNTER "):
+            normalized_name = normalized_name[len("HUNTER "):].strip()
+        if normalized_name.startswith(BTT_100_MODEL):
+            return 1
+        if normalized_name.startswith(BTT_200_MODEL):
+            return 2
+
         zone1 = FF86_UUID in chars
         zone2 = FF8B_UUID in chars
         if zone1 and zone2:

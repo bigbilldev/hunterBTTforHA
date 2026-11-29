@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import unittest
 
+from hunter_btt.protocol.generation import HunterGeneration, detect_zone_count
 from hunter_btt.protocol.second_generation import (
     FF83Config,
     build_ff83,
@@ -120,3 +121,54 @@ class SecondGenerationCodecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
             build_ff84(datetime(2026, 8, 3, 12, 15, 34))
 
+
+class HunterZoneCountTests(unittest.TestCase):
+    """Verify zone-count selection for BTT-100 and BTT-200 models."""
+
+    def test_btt_100_is_single_zone_even_when_zone_2_gatt_is_present(self):
+        self.assertEqual(
+            detect_zone_count(
+                {
+                    "0000ff86-0000-1000-8000-00805f9b34fb",
+                    "0000ff8b-0000-1000-8000-00805f9b34fb",
+                },
+                HunterGeneration.SECOND,
+                "BTT-100",
+            ),
+            1,
+        )
+
+    def test_hunter_prefixed_btt_100_is_single_zone(self):
+        self.assertEqual(
+            detect_zone_count(
+                {
+                    "0000ff86-0000-1000-8000-00805f9b34fb",
+                    "0000ff8b-0000-1000-8000-00805f9b34fb",
+                },
+                HunterGeneration.SECOND,
+                "Hunter BTT-100",
+            ),
+            1,
+        )
+
+    def test_btt_200_is_two_zone(self):
+        self.assertEqual(
+            detect_zone_count(
+                {"0000ff86-0000-1000-8000-00805f9b34fb"},
+                HunterGeneration.SECOND,
+                "BTT-200",
+            ),
+            2,
+        )
+
+    def test_unknown_second_generation_model_uses_gatt_fallback(self):
+        self.assertEqual(
+            detect_zone_count(
+                {
+                    "0000ff86-0000-1000-8000-00805f9b34fb",
+                    "0000ff8b-0000-1000-8000-00805f9b34fb",
+                },
+                HunterGeneration.SECOND,
+            ),
+            2,
+        )
