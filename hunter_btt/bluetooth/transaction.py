@@ -473,7 +473,11 @@ class HunterTransactionEngine:
                         )
                     countdown_payload = await ff8a_waiter.wait(timeout=remaining_wait)
                     countdown = decode_countdown(countdown_payload)
-                    if countdown.zone != zone:
+                    # FF8A may report zone 0 while the controller is
+                    # transitioning into a manually started zone. Treat that
+                    # report as countdown evidence only; FF82 below remains
+                    # authoritative for confirming the requested active zone.
+                    if countdown.zone not in (0, zone):
                         ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
                         continue
                     if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
