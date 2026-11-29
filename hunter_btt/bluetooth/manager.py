@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import BATTERY_REFRESH_INTERVAL
 from ..models import HunterState
+from ..countdown import ZoneCountdown
 from ..protocol.ff81 import build_ff81_payload
 from ..protocol.notifications import decode_countdown
 from ..protocol.second_generation import (
@@ -94,6 +95,7 @@ class HunterBLEManager:
         self._state_callback = None
         self._listeners: set[Any] = set()
         self._last_battery_refresh: float | None = None
+        self._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         self.state = HunterState()
 
     @property
@@ -186,6 +188,13 @@ class HunterBLEManager:
             )
         return level
 
+    def _publish_countdown_snapshot(self) -> None:
+        """Copy per-zone countdown values into shared manager state."""
+        self.state["zone_countdowns"] = {
+            zone: countdown.remaining_seconds()
+            for zone, countdown in self._zone_countdowns.items()
+        }
+
     def _apply_ff82_status(self, status) -> bool:
         """Apply controller-reported per-zone state from an FF82 record."""
         changed = False
@@ -197,6 +206,14 @@ class HunterBLEManager:
             if self.state.get(key) != zone_state:
                 self.state[key] = zone_state
                 changed = True
+
+        # FF82 is authoritative for valve state. A closed zone invalidates
+        # only that zone's countdown; the other zone remains independent.
+        if status.zone1_state in FF82_ZONE_CLOSED_STATES:
+            self._zone_countdowns[1].stop()
+        if status.zone2_state in FF82_ZONE_CLOSED_STATES:
+            self._zone_countdowns[2].stop()
+        self._publish_countdown_snapshot()
 
         zone1_running = status.zone1_state in FF82_ZONE_ACTIVE_STATES
         zone2_running = status.zone2_state in FF82_ZONE_ACTIVE_STATES
@@ -267,17 +284,27 @@ class HunterBLEManager:
                 _LOGGER.warning("Ignoring malformed Hunter FF8A countdown: %s", err)
                 return
 
-            # FF8A resets to the programmed duration at completion. FF82 is
-            # authoritative for running/stopped state, so accept countdown
-            # updates only while FF82 says a zone is active and never let a
-            # reset/increase overwrite the final remaining-time value.
-            if self.state.get("running"):
-                remaining = countdown.remaining_seconds
-                previous = int(self.state.get("remaining_seconds", 0) or 0)
-                if remaining > 0 and (previous <= 0 or remaining <= previous):
-                    if remaining != previous:
-                        self.state["remaining_seconds"] = remaining
-                        await self._notify_state_changed()
+            # FF82, not FF8A, determines whether a valve is running. Apply
+            # the reported time only to the zone FF82 currently marks active.
+            zone = countdown.zone
+            zone_state = self.state.get(f"zone{zone}_valve_state")
+            current_remaining = self._zone_countdowns[zone].remaining_seconds()
+            if (
+                zone_state in FF82_ZONE_ACTIVE_STATES
+                and self.state.get("active_zone") == zone
+                and countdown.remaining_seconds > 0
+                and (
+                    current_remaining <= 0
+                    or countdown.remaining_seconds <= current_remaining
+                )
+            ):
+                self._zone_countdowns[zone].synchronize(countdown.remaining_seconds)
+                self._publish_countdown_snapshot()
+                self.state["remaining_seconds"] = (
+                    self._zone_countdowns[zone].remaining_seconds()
+                )
+                # Ignore completion resets that increase the remaining time.
+                # No listener notification for each FF8A tick; Phase 4 owns publication.
 
     async def connect(self) -> None:
         """Connect, enumerate GATT, then identify protocol and zones."""
@@ -589,10 +616,13 @@ class HunterBLEManager:
         await self.transaction.start_zone(zone, runtime)
         self.state["running"] = True
         self.state["active_zone"] = zone
-        # FF8A may already have delivered the first (slightly decremented)
-        # countdown while the transaction awaited its start confirmation.
-        if not self.state.get("remaining_seconds"):
-            self.state["remaining_seconds"] = runtime
+        # Preserve an FF8A confirmation received while the existing start
+        # transaction awaited confirmation; otherwise seed this zone.
+        current = self._zone_countdowns[zone].remaining_seconds()
+        if current <= 0 or current > runtime:
+            self._zone_countdowns[zone].start(runtime)
+        self._publish_countdown_snapshot()
+        self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
         await self._notify_state_changed()
 
     async def stop(self) -> None:
@@ -604,6 +634,9 @@ class HunterBLEManager:
         self.state["running"] = False
         self.state["active_zone"] = 0
         self.state["remaining_seconds"] = 0
+        for countdown in self._zone_countdowns.values():
+            countdown.stop()
+        self._publish_countdown_snapshot()
         await self._notify_state_changed()
 
     async def refresh(self) -> HunterState:

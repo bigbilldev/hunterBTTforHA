@@ -16,7 +16,8 @@ from hunter_btt.protocol.uuids import COMMAND_UUID, COUNTDOWN_UUID, NOTIFY_UUID,
 # Captured Zone 1 state values: 0x05 while open/running, 0x01 when closed/stopped.
 FF82_ZONE1_STARTED = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ZONE1_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-FF8A_TEN_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 0A 00 00 00")
+# Confirmed 16-byte FF8A record: byte 1 is zone; byte 12 is seconds.
+FF8A_TEN_SECONDS = bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 0A 00 00 00")
 
 
 class FakeClient:
@@ -78,7 +79,7 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(countdown.running)
         self.assertEqual(countdown.remaining_seconds, 10)
-        self.assertEqual(countdown.zone, 0)
+        self.assertEqual(countdown.zone, 1)
 
         started = parse_ff82(
             await engine.wait_for_notification(NOTIFY_UUID, timeout=0.1)

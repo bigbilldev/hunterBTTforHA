@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from hunter_btt.bluetooth.manager import HunterBLEManager
+from hunter_btt.countdown import ZoneCountdown
 from hunter_btt.const import BATTERY_REFRESH_INTERVAL
 from hunter_btt.models import HunterState
 from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID, COUNTDOWN_UUID, NOTIFY_UUID
@@ -24,6 +25,7 @@ class FakeBatteryConnection:
 class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_refresh_reads_and_updates_battery_level(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.connection = FakeBatteryConnection()
         manager.state = HunterState()
         manager._listeners = set()
@@ -38,6 +40,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_refresh_throttles_battery_reads_for_six_hours(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.connection = FakeBatteryConnection()
         manager.state = HunterState({"battery": 64})
         manager._listeners = set()
@@ -62,12 +65,15 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ff8a_updates_remaining_time_and_ignores_completion_reset(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState({
             "running": True,
             "active_zone": 1,
             "remaining_seconds": 20,
+            "zone1_valve_state": 0x05,
         })
+        manager._zone_countdowns[1].start(20)
         manager._listeners = set()
         manager._state_callback = None
         notified = []
@@ -75,18 +81,18 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
+            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
 
-        # The controller returns to the programmed duration when the cycle
-        # completes; do not interpret that as a countdown increase.
+        # The controller returns to the programmed duration at completion.
+        # Do not interpret that reset as an increase in remaining time.
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
+            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
-        self.assertEqual(notified, [19])
+        self.assertEqual(notified, [])
 
         await manager._handle_notification(
             NOTIFY_UUID,
@@ -98,6 +104,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ff82_updates_per_zone_controller_valve_state(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState()
         manager._listeners = set()
@@ -129,6 +136,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ff82_09_is_reported_as_open_and_running(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState()
         manager._listeners = set()
@@ -155,6 +163,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState()
         manager._listeners = set()
@@ -170,6 +179,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_battery_notification_updates_state_and_listeners(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState({"battery": 64})
         manager._listeners = set()
@@ -188,6 +198,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_battery_notification_does_not_overwrite_last_value(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = HunterTransactionEngine(None)
         manager.state = HunterState({"battery": 64})
         manager._listeners = set()
@@ -200,6 +211,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_battery_read_rejects_malformed_payload_and_retains_last_value(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.connection = FakeBatteryConnection()
         manager.connection.read = AsyncMock(return_value=bytes((76, 0)))
         manager.state = HunterState({"battery": 64})
@@ -215,6 +227,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_battery_read_failure_is_non_fatal_and_retains_last_value(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.connection = FakeBatteryConnection()
         manager.connection.read = AsyncMock(side_effect=RuntimeError("GATT Error 133"))
         manager.state = HunterState({"battery": 64})

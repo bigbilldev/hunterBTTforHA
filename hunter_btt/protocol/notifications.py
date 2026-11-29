@@ -58,7 +58,7 @@ class StatusNotification:
 
 def _decode_remaining(minutes: int, seconds: int) -> int:
     if seconds > 59:
-        return 0
+        raise ValueError(f"Invalid FF8A seconds field: {seconds}")
 
     return minutes * 60 + seconds
 
@@ -71,7 +71,7 @@ def decode_countdown(payload: bytes) -> RuntimeNotification:
     """
     Decode FF8A countdown characteristic.
 
-    Reverse engineered layout:
+    Confirmed 16-byte layout:
 
         byte1   active zone
         byte11  minutes remaining
@@ -79,14 +79,15 @@ def decode_countdown(payload: bytes) -> RuntimeNotification:
     """
 
     if len(payload) != 16:
-        raise ValueError("Invalid countdown payload")
+        raise ValueError(
+            f"FF8A countdown payload must be 16 bytes; got {len(payload)}"
+        )
 
     zone = payload[1]
+    if zone not in (1, 2):
+        raise ValueError(f"Invalid FF8A active zone: {zone}")
 
-    remaining = _decode_remaining(
-        payload[11],
-        payload[12],
-    )
+    remaining = _decode_remaining(payload[11], payload[12])
 
     return RuntimeNotification(
         running=remaining > 0,

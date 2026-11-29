@@ -6,6 +6,7 @@ from unittest.mock import patch
 import unittest
 
 from hunter_btt.bluetooth.manager import HunterBLEManager, HunterManagerError
+from hunter_btt.countdown import ZoneCountdown
 from hunter_btt.bluetooth.transaction import (
     HunterTransactionEngine,
     TransactionReadNotPermitted,
@@ -107,6 +108,7 @@ class InitializationRegressionTests(unittest.IsolatedAsyncioTestCase):
     def _manager(self, transaction=None, *, client_id_readable=True):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager.state = HunterState()
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = transaction or FakeInitializationTransaction()
         manager.connection = FakeCharacteristicConnection(client_id_readable)
         manager.passcode = "0000"
