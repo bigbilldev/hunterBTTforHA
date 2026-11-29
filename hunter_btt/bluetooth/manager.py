@@ -70,10 +70,11 @@ class HunterBLEManager:
         passcode: str = "0000",
         zone1_enabled: int = 1,
         zone2_enabled: int = 1,
+        name: str = "Hunter BTT",
     ) -> None:
         self._hass = hass
         self.address = address
-        self.name = "Hunter BTT"
+        self.name = name or "Hunter BTT"
         self.passcode = passcode
         self._zone_enabled = {1: zone1_enabled, 2: zone2_enabled}
         self.protocol_initialized = False
@@ -303,6 +304,7 @@ class HunterBLEManager:
             zone_count = detect_zone_count(
                 characteristics,
                 self._generation,
+                device_name=self.name,
             )
             if zone_count < 1:
                 raise HunterManagerError(

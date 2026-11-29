@@ -28,6 +28,7 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
             hass=hass,
             address=self._address,
             passcode=config_entry.data.get(CONF_PASSCODE, "0000"),
+            name=self.name,
             zone1_enabled=int(
                 config_entry.options.get(
                     "zone1_enabled",
