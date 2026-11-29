@@ -199,7 +199,10 @@ class HunterBLEManager:
                 self.state["running"] = True
                 self.state["active_zone"] = active_zone
                 changed = True
-        elif status.zone1_state == 0x01 and status.zone2_state == 0x01:
+        elif (
+            status.zone1_state in FF82_ZONE_CLOSED_STATES
+            and status.zone2_state in FF82_ZONE_CLOSED_STATES
+        ):
             if self.state.get("running") or self.state.get("active_zone") != 0:
                 self.state["running"] = False
                 self.state["active_zone"] = 0
