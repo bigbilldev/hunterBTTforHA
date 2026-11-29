@@ -74,6 +74,11 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
         return self._manager.protocol_initialized
 
     @property
+    def zone_count(self) -> int:
+        """Return the number of zones supported by the connected controller."""
+        return self._manager.capabilities.zone_count
+
+    @property
     def control_ready(self) -> bool:
         return self._manager.control_ready
 
