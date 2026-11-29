@@ -15,7 +15,6 @@ FF8B_UUID = "0000ff8b-0000-1000-8000-00805f9b34fb"
 
 BTT_100_MODEL = "BTT-100"
 BTT_200_MODEL = "BTT-200"
-MODEL_AUTO = "auto"
 
 
 class HunterGeneration(str, Enum):
@@ -84,25 +83,21 @@ def detect_zone_count(
     characteristic_uuids: set[str] | None,
     generation: HunterGeneration,
     device_name: str | None = None,
-    model: str | None = None,
 ) -> int:
-    """Determine zone count using configured model, name, then GATT evidence.
+    """Determine zone count from BTT model identity, falling back to GATT.
 
-    The model selected in Home Assistant is authoritative because the BTT-100
-    and BTT-200 may expose the same optional FF8B GATT characteristic.
+    BTT-100 is a single-zone tap timer and BTT-200 is a two-zone tap timer.
+    The advertised model takes precedence over optional second-zone GATT
+    attributes so a BTT-100 is never exposed as a two-zone device.
     """
     chars = {str(v).strip().lower() for v in (characteristic_uuids or set())}
 
     if generation is HunterGeneration.FIRST:
+        # Android's first protocol exposes the FCC0 family as a single-zone
+        # controller protocol.
         return 1
 
     if generation is HunterGeneration.SECOND:
-        configured_model = (model or MODEL_AUTO).strip().upper()
-        if configured_model == BTT_100_MODEL:
-            return 1
-        if configured_model == BTT_200_MODEL:
-            return 2
-
         normalized_name = (device_name or "").strip().upper()
         if normalized_name.startswith("HUNTER "):
             normalized_name = normalized_name[len("HUNTER "):].strip()
