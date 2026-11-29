@@ -114,6 +114,7 @@ class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         manager._hass = None
         manager.address = "AA:BB:CC:DD:EE:FF"
         manager.name = "Hunter BTT"
+        manager.model = "auto"
         manager._zone_enabled = {1: 1, 2: 1}
         manager.protocol_initialized = False
         manager.client = FakeClient()

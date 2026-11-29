@@ -14,6 +14,9 @@ NAME: Final = "Hunter BTT"
 MANUFACTURER: Final = "Hunter Industries"
 MODEL: Final = "BTT Controller"
 DEFAULT_NAME: Final = "Hunter BTT"
+MODEL_AUTO: Final = "auto"
+MODEL_BTT_100: Final = "BTT-100"
+MODEL_BTT_200: Final = "BTT-200"
 
 # ---------------------------------------------------------------------------
 # Home Assistant config-entry keys
@@ -24,6 +27,7 @@ DEFAULT_NAME: Final = "Hunter BTT"
 
 CONF_ADDRESS: Final = "address"
 CONF_NAME: Final = "name"
+CONF_MODEL: Final = "model"
 CONF_PASSCODE: Final = "passcode"
 CONF_RUNTIME: Final = "runtime"
 
