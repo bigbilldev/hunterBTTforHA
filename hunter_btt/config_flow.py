@@ -25,9 +25,9 @@ _LOGGER = logging.getLogger(__name__)
 
 ACTIVE_SCAN_SECONDS = 8
 MODEL_OPTIONS = {
-    "Auto-detect from Bluetooth name / GATT": MODEL_AUTO,
-    "Hunter BTT-100 (1 zone)": MODEL_BTT_100,
-    "Hunter BTT-200 (2 zones)": MODEL_BTT_200,
+    MODEL_AUTO: "Auto-detect from Bluetooth name / GATT",
+    MODEL_BTT_100: "Hunter BTT-100 (1 zone)",
+    MODEL_BTT_200: "Hunter BTT-200 (2 zones)",
 }
 
 
