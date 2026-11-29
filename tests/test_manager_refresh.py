@@ -1,18 +1,23 @@
 """Tests for refreshing live Hunter controller values."""
 
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from hunter_btt.bluetooth.manager import HunterBLEManager
+from hunter_btt.const import BATTERY_REFRESH_INTERVAL
 from hunter_btt.models import HunterState
 from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID, COUNTDOWN_UUID, NOTIFY_UUID
 from hunter_btt.bluetooth.transaction import HunterTransactionEngine
 
 
 class FakeBatteryConnection:
+    def __init__(self):
+        self.read_count = 0
+
     async def read(self, uuid):
         if uuid != BATTERY_LEVEL_UUID:
             raise AssertionError(f"Unexpected characteristic read: {uuid}")
+        self.read_count += 1
         return bytes((76,))
 
 
@@ -30,6 +35,30 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["battery"], 76)
         self.assertEqual(manager.state.battery, 76)
         self.assertEqual(manager.ensure_connected.await_count, 1)
+
+    async def test_refresh_throttles_battery_reads_for_six_hours(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.connection = FakeBatteryConnection()
+        manager.state = HunterState({"battery": 64})
+        manager._listeners = set()
+        manager._state_callback = None
+        manager.ensure_connected = AsyncMock()
+        manager._last_battery_refresh = 100.0
+
+        # A five-minute coordinator update must not trigger another 2A19 read.
+        with patch("hunter_btt.bluetooth.manager.time.monotonic", return_value=200.0):
+            state = await manager.refresh()
+
+        self.assertEqual(state["battery"], 64)
+        self.assertEqual(manager.connection.read_count, 0)
+
+        # The first coordinator update after six hours performs one read.
+        due_time = 100.0 + BATTERY_REFRESH_INTERVAL.total_seconds() + 1
+        with patch("hunter_btt.bluetooth.manager.time.monotonic", return_value=due_time):
+            state = await manager.refresh()
+
+        self.assertEqual(state["battery"], 76)
+        self.assertEqual(manager.connection.read_count, 1)
 
     async def test_ff8a_updates_remaining_time_and_ignores_completion_reset(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
