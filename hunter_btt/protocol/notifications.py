@@ -84,13 +84,13 @@ def decode_countdown(payload: bytes) -> RuntimeNotification:
         )
 
     zone = payload[1]
-    if zone not in (1, 2):
+    if zone not in (0, 1, 2):
         raise ValueError(f"Invalid FF8A active zone: {zone}")
 
     remaining = _decode_remaining(payload[11], payload[12])
 
     return RuntimeNotification(
-        running=remaining > 0,
+        running=remaining > 0 and zone in (1, 2),
         zone=zone,
         remaining_seconds=remaining,
     )
