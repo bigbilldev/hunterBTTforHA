@@ -124,6 +124,12 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["active_zone"], 1)
         self.assertEqual(notified, [(True, 1)])
 
+        await manager._handle_notification(
+            COUNTDOWN_UUID,
+            bytes.fromhex("10 00 00 00 00 00 00 00 00 00 00 1d 3b 00 00 00"),
+        )
+        self.assertEqual(manager.state["remaining_seconds"], 29 * 60 + 59)
+
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager.transaction = HunterTransactionEngine(None)
