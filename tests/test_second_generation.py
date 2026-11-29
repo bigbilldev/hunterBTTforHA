@@ -3,7 +3,12 @@
 from datetime import datetime, timezone
 import unittest
 
-from hunter_btt.protocol.generation import HunterGeneration, HunterModel, detect_zone_count, identify_model
+from hunter_btt.protocol.generation import (
+    HunterGeneration,
+    HunterModel,
+    detect_zone_count,
+    identify_model,
+)
 from hunter_btt.protocol.second_generation import (
     FF83Config,
     build_ff83,
@@ -126,19 +131,25 @@ class HunterFirmwareModelTests(unittest.TestCase):
     """Mirror the four firmware branches in Android 6.1.49."""
 
     def test_new_firmware_1c_is_single_zone(self):
-        self.assertEqual(identify_model(HunterGeneration.SECOND, "Version 5.0.1.4 1C"), HunterModel.SINGLE_PORT)
-        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, "Version 5.0.1.4 1C"), 1)
+        firmware = "Version 5.0.1.4 1C"
+        self.assertEqual(identify_model(HunterGeneration.SECOND, firmware), HunterModel.SINGLE_PORT)
+        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, firmware), 1)
 
     def test_new_firmware_2c_is_two_zones(self):
-        self.assertEqual(identify_model(HunterGeneration.SECOND, "Version 5.0.1.4 2C"), HunterModel.DUAL_PORT)
-        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, "Version 5.0.1.4 2C"), 2)
+        firmware = "Version 5.0.1.4 2C"
+        self.assertEqual(identify_model(HunterGeneration.SECOND, firmware), HunterModel.DUAL_PORT)
+        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, firmware), 2)
 
     def test_new_firmware_without_marker_defaults_single(self):
-        self.assertEqual(identify_model(HunterGeneration.SECOND, "Version 5.0.1.4"), HunterModel.SINGLE_PORT)
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, "Version 5.0.1.4"),
+            HunterModel.SINGLE_PORT,
+        )
 
     def test_firmware_major_three_or_lower_defaults_dual(self):
-        self.assertEqual(identify_model(HunterGeneration.SECOND, "Version 3.2.0"), HunterModel.DUAL_PORT)
-        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, "Version 3.2.0"), 2)
+        firmware = "Version 3.2.0"
+        self.assertEqual(identify_model(HunterGeneration.SECOND, firmware), HunterModel.DUAL_PORT)
+        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, firmware), 2)
 
     def test_missing_or_unparseable_firmware_is_unknown(self):
         self.assertEqual(identify_model(HunterGeneration.SECOND, None), HunterModel.UNKNOWN)

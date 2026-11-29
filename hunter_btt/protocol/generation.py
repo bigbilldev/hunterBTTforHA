@@ -12,8 +12,6 @@ COMMAND_UUID = "0000ff83-0000-1000-8000-00805f9b34fb"
 FF82_UUID = "0000ff82-0000-1000-8000-00805f9b34fb"
 FF86_UUID = "0000ff86-0000-1000-8000-00805f9b34fb"
 
-BTT_100_MODEL = "BTT-100"
-
 
 class HunterModel(str, Enum):
     """Valve configuration reported by the controller firmware."""
@@ -86,7 +84,10 @@ def detect_generation(
     return HunterGeneration.UNKNOWN
 
 
-def identify_model(generation: HunterGeneration, firmware_version: str | None = None) -> HunterModel:
+def identify_model(
+    generation: HunterGeneration,
+    firmware_version: str | None = None,
+) -> HunterModel:
     """Apply Android 6.1.49's firmware-version valve classification."""
     if generation is HunterGeneration.FIRST:
         return HunterModel.SINGLE_PORT

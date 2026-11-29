@@ -305,7 +305,11 @@ class HunterBLEManager:
                 )
 
             firmware_version = None
-            model = HunterModel.SINGLE_PORT if self._generation is HunterGeneration.FIRST else HunterModel.UNKNOWN
+            model = (
+                HunterModel.SINGLE_PORT
+                if self._generation is HunterGeneration.FIRST
+                else HunterModel.UNKNOWN
+            )
             if self._generation is HunterGeneration.SECOND:
                 firmware_properties = self.connection.characteristic_properties(
                     FIRMWARE_REVISION_UUID
@@ -318,7 +322,9 @@ class HunterBLEManager:
                     )
                 firmware_payload = await self.connection.read(FIRMWARE_REVISION_UUID)
                 try:
-                    firmware_version = firmware_payload.decode("utf-8").rstrip("\x00").strip()
+                    firmware_version = (
+                        firmware_payload.decode("utf-8").rstrip("\x00").strip()
+                    )
                 except UnicodeDecodeError as err:
                     raise HunterManagerError("Firmware revision is not valid UTF-8.") from err
                 model = identify_model(self._generation, firmware_version)
