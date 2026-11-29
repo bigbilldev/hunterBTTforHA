@@ -284,6 +284,11 @@ class HunterBLEManager:
                 _LOGGER.warning("Ignoring malformed Hunter FF8A countdown: %s", err)
                 return
 
+            # Zone 0 is an unassigned transition report. It is valid
+            # telemetry, but cannot synchronize either zone's countdown.
+            if countdown.zone == 0:
+                return
+
             # FF82, not FF8A, determines whether a valve is running. Apply
             # the reported time only to the zone FF82 currently marks active.
             zone = countdown.zone

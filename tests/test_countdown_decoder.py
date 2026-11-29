@@ -23,8 +23,19 @@ class CountdownDecoderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "16 bytes"):
             decode_countdown(bytes(4))
 
+    def test_zone_zero_is_unassigned_transition_report(self):
+        payload = bytearray(16)
+        payload[0] = 0x08
+        payload[11] = 1
+        payload[12] = 30
+        result = decode_countdown(bytes(payload))
+        self.assertEqual(result.zone, 0)
+        self.assertEqual(result.remaining_seconds, 90)
+        self.assertFalse(result.running)
+
     def test_rejects_invalid_zone(self):
         payload = bytearray(16)
+        payload[1] = 3
         with self.assertRaisesRegex(ValueError, "active zone"):
             decode_countdown(bytes(payload))
 
