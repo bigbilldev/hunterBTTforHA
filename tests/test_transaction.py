@@ -209,6 +209,64 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.connection.client.on_write = emit_ff82_09
         await self.engine.start_zone(1, 35)
 
+    async def test_zone_zero_ff8a_countdown_is_accepted_with_requested_zone_ff82(self):
+        async def emit_zone_zero_countdown(uuid, payload):
+            if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
+                hours, minutes, seconds = payload[11:14]
+                self.requested_runtime = hours * 3600 + minutes * 60 + seconds
+                return
+            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+                return
+
+            # This matches the observed device report: byte 1 is zero,
+            # while bytes 11/12 contain a valid countdown near the request.
+            remaining = max(1, self.requested_runtime - 1)
+            minutes, seconds = divmod(remaining, 60)
+            countdown = bytearray(16)
+            countdown[0] = 0x08
+            countdown[1] = 0x00
+            countdown[11] = minutes
+            countdown[12] = seconds
+            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
+            # FF82 must independently confirm the requested zone is active.
+            await self.engine.notification(
+                NOTIFY_UUID,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 09 01 80 00"),
+            )
+
+        self.connection.client.on_write = emit_zone_zero_countdown
+        await self.engine.start_zone(1, 600)
+
+    async def test_zone_zero_ff8a_is_not_enough_without_requested_zone_ff82(self):
+        async def emit_zone_zero_without_active_ff82(uuid, payload):
+            if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
+                hours, minutes, seconds = payload[11:14]
+                self.requested_runtime = hours * 3600 + minutes * 60 + seconds
+                return
+            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+                return
+
+            remaining = max(1, self.requested_runtime - 1)
+            minutes, seconds = divmod(remaining, 60)
+            countdown = bytearray(16)
+            countdown[0] = 0x08
+            countdown[1] = 0x00
+            countdown[11] = minutes
+            countdown[12] = seconds
+            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
+            # Fresh FF82 says both zones are stopped; do not accept FF8A alone.
+            await self.engine.notification(
+                NOTIFY_UUID,
+                bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+            )
+
+        self.connection.client.on_write = emit_zone_zero_without_active_ff82
+        with self.assertRaisesRegex(
+            TransactionError,
+            "FF82 did not confirm Zone 1 running",
+        ):
+            await self.engine.start_zone(1, 600)
+
     async def test_zone_two_start_uses_zone_two_config(self):
         await self.engine.start_zone(2, 10)
         self.assertEqual(
