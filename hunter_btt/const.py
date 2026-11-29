@@ -124,7 +124,13 @@ FIRST_COMMAND_UUID: Final = FIRST_D9_UUID
 # Coordinator / runtime constants
 # ---------------------------------------------------------------------------
 
-DEFAULT_SCAN_INTERVAL: Final = timedelta(seconds=30)
+# The coordinator is a lightweight connection-recovery watchdog. Live valve
+# state and countdown updates arrive through FF82/FF8A notifications.
+DEFAULT_CONNECTION_CHECK_INTERVAL: Final = timedelta(minutes=5)
+BATTERY_REFRESH_INTERVAL: Final = timedelta(hours=6)
+
+# Backwards-compatible alias for any downstream imports.
+DEFAULT_SCAN_INTERVAL: Final = DEFAULT_CONNECTION_CHECK_INTERVAL
 CONNECTION_TIMEOUT: Final = 15
 COMMAND_DELAY: Final = 0.20
 MAX_RETRIES: Final = 3
