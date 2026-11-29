@@ -161,29 +161,6 @@ class HunterZoneCountTests(unittest.TestCase):
             2,
         )
 
-    def test_configured_btt_100_overrides_ambiguous_gatt(self):
-        self.assertEqual(
-            detect_zone_count(
-                {
-                    "0000ff86-0000-1000-8000-00805f9b34fb",
-                    "0000ff8b-0000-1000-8000-00805f9b34fb",
-                },
-                HunterGeneration.SECOND,
-                model="BTT-100",
-            ),
-            1,
-        )
-
-    def test_configured_btt_200_overrides_missing_zone_2_gatt(self):
-        self.assertEqual(
-            detect_zone_count(
-                {"0000ff86-0000-1000-8000-00805f9b34fb"},
-                HunterGeneration.SECOND,
-                model="BTT-200",
-            ),
-            2,
-        )
-
     def test_unknown_second_generation_model_uses_gatt_fallback(self):
         self.assertEqual(
             detect_zone_count(

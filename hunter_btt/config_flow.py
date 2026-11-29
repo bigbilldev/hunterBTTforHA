@@ -1,10 +1,14 @@
 """Hunter BTT configuration flow.
 
-Discovery follows the Android application's advertisement approach: identify
-controllers from their advertisements, then resolve a connectable BLE device
-only when a connection is needed. Remote proxies may advertise a device as
-non-connectable while still providing a connectable device later.
+Discovery deliberately follows the Android application's advertisement
+approach: identify the controller from what it advertises, then resolve a
+connectable BLE device by address only when a connection is actually needed.
+
+This is important with ESPHome/remote Bluetooth proxies: the advertisement
+can arrive as non-connectable even though the proxy can subsequently provide
+a connectable BLEDevice for the same address.
 """
+
 from __future__ import annotations
 
 import logging
@@ -18,28 +22,11 @@ from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.data_entry_flow import FlowResult
 
 from .bluetooth.discovery import is_hunter_btt
-from .const import (
-    CONF_MODEL,
-    DOMAIN,
-    MODEL_AUTO,
-    MODEL_BTT_100,
-    MODEL_BTT_200,
-)
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
 ACTIVE_SCAN_SECONDS = 8
-MODEL_OPTIONS = {
-    MODEL_AUTO: "Auto-detect from Bluetooth name / GATT",
-    MODEL_BTT_100: "Hunter BTT-100 (1 zone)",
-    MODEL_BTT_200: "Hunter BTT-200 (2 zones)",
-}
-
-
-def _normalize_address(address: str) -> str:
-    """Return a canonical Bluetooth address."""
-    return address.strip().upper().replace("-", ":")
-
-
 class HunterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a Hunter BTT config flow."""
 
@@ -48,122 +35,134 @@ class HunterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._devices: dict[str, BluetoothServiceInfoBleak] = {}
 
-    def _address_already_configured(self, address: str) -> bool:
-        """Catch duplicates even when old entries used another address format."""
-        normalized = _normalize_address(address)
-        return any(
-            _normalize_address(entry.data.get(CONF_ADDRESS, "")) == normalized
-            for entry in self.hass.config_entries.async_entries(DOMAIN)
-        )
-
     async def _discover_devices(self) -> dict[str, BluetoothServiceInfoBleak]:
         """Collect Hunter advertisements regardless of connectable flag."""
         try:
             await bluetooth.async_request_active_scan(
-                self.hass, duration=ACTIVE_SCAN_SECONDS
+                self.hass,
+                duration=ACTIVE_SCAN_SECONDS,
             )
         except Exception as err:
             _LOGGER.warning("Hunter active scan request failed: %s", err)
 
         infos = bluetooth.async_discovered_service_info(
-            self.hass, connectable=False
+            self.hass,
+            connectable=False,
         )
-        return {
-            info.address: info
-            for info in infos
-            if is_hunter_btt(info)
-        }
+
+        devices: dict[str, BluetoothServiceInfoBleak] = {}
+        for info in infos:
+            if is_hunter_btt(info):
+                devices[info.address] = info
+
+        return devices
 
     async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> FlowResult:
-        """Discover controllers, retaining the original manual fallback."""
+        """Discover Hunter controllers, with a manual-address fallback."""
         if user_input is not None:
-            address = _normalize_address(user_input.get(CONF_ADDRESS, ""))
+            address = user_input.get(CONF_ADDRESS, "").strip().upper()
             if not address:
                 return self.async_abort(reason="no_devices_found")
 
+            # If the address was discovered, retain all advertisement data.
             info = self._devices.get(address)
             if info is None:
-                info = self._devices.get(address.replace(":", "-"))
-
-            if self._address_already_configured(address):
-                return self.async_abort(reason="already_configured")
+                info = self._devices.get(address.replace("-", ":"))
 
             await self.async_set_unique_id(address)
             self._abort_if_unique_id_configured()
+
+            # Do not require a connectable advertisement here. The actual
+            # connection layer will resolve the address through HA Bluetooth.
             return self.async_create_entry(
                 title=(info.name if info else None) or f"Hunter BTT {address[-4:]}",
                 data={
                     CONF_ADDRESS: address,
                     CONF_NAME: (info.name if info else None) or "Hunter BTT",
-                    CONF_MODEL: user_input.get(CONF_MODEL, MODEL_AUTO),
                 },
             )
 
         self._devices = await self._discover_devices()
-        fields: dict[Any, Any] = {
-            vol.Optional(CONF_MODEL, default=MODEL_AUTO): vol.In(MODEL_OPTIONS),
-        }
-        if not self._devices:
-            fields[vol.Optional(CONF_ADDRESS)] = str
-            hint = (
-                "Enter the controller Bluetooth address, for example "
-                "F0:5E:CD:1C:BB:B4."
-            )
-        else:
-            options = {
-                address: f"{info.name or 'Hunter BTT'} ({address})"
-                for address, info in self._devices.items()
-            }
-            fields[vol.Optional(CONF_ADDRESS, description="Bluetooth address")] = vol.In(
-                options
-            )
-            hint = "Select the discovered Hunter controller."
 
+        options = {
+            address: (
+                f"{info.name or 'Hunter BTT'} "
+                f"({address})"
+            )
+            for address, info in self._devices.items()
+        }
+
+        # Always include a manual-address path. This prevents discovery from
+        # being a dead end when the remote proxy sees the device but HA's
+        # matcher/cache has not retained a candidate yet.
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_ADDRESS): str,
+            }
+        )
+
+        if not self._devices:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=schema,
+                description_placeholders={
+                    "hint": "Enter the controller Bluetooth address, for example F0:5E:CD:1C:BB:B4.",
+                },
+            )
+
+        # A discovered-device selector is easier to use, while still allowing
+        # a manually entered address if the device changes advertisement form.
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_ADDRESS,
+                    description="Bluetooth address",
+                ): vol.In(options),
+            }
+        )
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(fields),
-            description_placeholders={"hint": hint},
+            data_schema=schema,
+            description_placeholders={
+                "hint": "Select the discovered Hunter controller.",
+            },
         )
 
     async def async_step_bluetooth(
-        self, discovery_info: BluetoothServiceInfoBleak
+        self,
+        discovery_info: BluetoothServiceInfoBleak,
     ) -> FlowResult:
         """Handle manifest-based Bluetooth discovery."""
         if not is_hunter_btt(discovery_info):
             return self.async_abort(reason="not_supported")
 
-        address = _normalize_address(discovery_info.address)
-        if self._address_already_configured(address):
-            return self.async_abort(reason="already_configured")
-
-        await self.async_set_unique_id(address)
+        await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured()
+
         self._devices = {discovery_info.address: discovery_info}
         return await self.async_step_confirm()
 
     async def async_step_confirm(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> FlowResult:
-        """Confirm a discovered controller and its physical model."""
+        """Confirm a discovered Hunter controller."""
         info = next(iter(self._devices.values()))
-        address = _normalize_address(info.address)
+
         if user_input is not None:
             return self.async_create_entry(
-                title=info.name or f"Hunter BTT {address[-4:]}",
+                title=info.name or f"Hunter BTT {info.address[-4:]}",
                 data={
-                    CONF_ADDRESS: address,
+                    CONF_ADDRESS: info.address,
                     CONF_NAME: info.name or "Hunter BTT",
-                    CONF_MODEL: user_input.get(CONF_MODEL, MODEL_AUTO),
                 },
             )
 
         return self.async_show_form(
             step_id="confirm",
-            data_schema=vol.Schema(
-                {vol.Optional(CONF_MODEL, default=MODEL_AUTO): vol.In(MODEL_OPTIONS)}
-            ),
             description_placeholders={
                 "name": info.name or "Hunter BTT",
                 "address": info.address,
@@ -171,15 +170,16 @@ class HunterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> FlowResult:
-        """Change the configured model without replacing other entry data."""
+        """Handle reconfiguration."""
         entry = self._get_reconfigure_entry()
         if user_input is not None:
-            updated_data = dict(entry.data)
-            updated_data[CONF_NAME] = user_input[CONF_NAME]
-            updated_data[CONF_MODEL] = user_input.get(CONF_MODEL, MODEL_AUTO)
-            self.hass.config_entries.async_update_entry(entry, data=updated_data)
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data=user_input,
+            )
             return self.async_abort(reason="reconfigured")
 
         return self.async_show_form(
@@ -190,10 +190,6 @@ class HunterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_NAME,
                         default=entry.data.get(CONF_NAME, "Hunter BTT"),
                     ): str,
-                    vol.Optional(
-                        CONF_MODEL,
-                        default=entry.data.get(CONF_MODEL, MODEL_AUTO),
-                    ): vol.In(MODEL_OPTIONS),
                 }
             ),
         )
