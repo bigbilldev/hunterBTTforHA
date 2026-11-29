@@ -573,7 +573,7 @@ class HunterBLEManager:
 
     async def refresh(self) -> HunterState:
         """Refresh battery telemetry when due; live state is notification-driven."""
-        last_refresh = self._last_battery_refresh
+        last_refresh = getattr(self, "_last_battery_refresh", None)
         if (
             last_refresh is None
             or time.monotonic() - last_refresh >= BATTERY_REFRESH_INTERVAL.total_seconds()
