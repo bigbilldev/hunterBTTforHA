@@ -189,6 +189,7 @@ class HunterBLEManager:
         return level
 
     def _publish_countdown_snapshot(self) -> None:
+        """Copy per-zone countdown values into shared manager state."""
         self.state["zone_countdowns"] = {
             zone: countdown.remaining_seconds()
             for zone, countdown in self._zone_countdowns.items()
@@ -206,6 +207,8 @@ class HunterBLEManager:
                 self.state[key] = zone_state
                 changed = True
 
+        # FF82 is authoritative for valve state. A closed zone invalidates
+        # only that zone's countdown; the other zone remains independent.
         if status.zone1_state in FF82_ZONE_CLOSED_STATES:
             self._zone_countdowns[1].stop()
         if status.zone2_state in FF82_ZONE_CLOSED_STATES:
@@ -281,10 +284,8 @@ class HunterBLEManager:
                 _LOGGER.warning("Ignoring malformed Hunter FF8A countdown: %s", err)
                 return
 
-            # FF8A resets to the programmed duration at completion. FF82 is
-            # authoritative for running/stopped state, so accept countdown
-            # updates only while FF82 says a zone is active and never let a
-            # reset/increase overwrite the final remaining-time value.
+            # FF82, not FF8A, determines whether a valve is running. Apply
+            # the reported time only to the zone FF82 currently marks active.
             zone = countdown.zone
             zone_state = self.state.get(f"zone{zone}_valve_state")
             if (
@@ -294,7 +295,9 @@ class HunterBLEManager:
             ):
                 self._zone_countdowns[zone].synchronize(countdown.remaining_seconds)
                 self._publish_countdown_snapshot()
-                self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
+                self.state["remaining_seconds"] = (
+                    self._zone_countdowns[zone].remaining_seconds()
+                )
                 # No listener notification for each FF8A tick; Phase 4 owns publication.
 
     async def connect(self) -> None:
