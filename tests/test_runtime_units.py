@@ -16,6 +16,9 @@ class RuntimeUnitTests(unittest.TestCase):
         self.assertEqual(format_duration(3600), "60:00")
 
 
+    def test_ff82_09_formats_as_open(self):
+        self.assertEqual(format_valve_state(0x09), "Open")
+
     def test_controller_valve_state_formats_open_closed_and_unknown(self):
         self.assertEqual(format_valve_state(0x05), "Open")
         self.assertEqual(format_valve_state(0x01), "Closed")

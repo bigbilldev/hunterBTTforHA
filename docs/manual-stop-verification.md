@@ -49,6 +49,14 @@ and inspect the valve physically before another command.
 5. Press STOP while the valve is open; the remaining-time sensor should become
    `00:00` after FF82 confirms stopped.
 
+Field-log follow-up (2026-11-28) also captured Zone 1 FF82 state
+`0x09` while the valve was open. The nearby FF8A notification payload ended
+in `1d 3b`; this PR does not change or reinterpret the FF8A field layout.
+Based on the observed valve state, the integration treats both observed
+active FF82 values (`0x05` and `0x09`) as Open/Running. The raw byte remains
+available as `ff82_state_code` so additional values can be investigated
+without losing the original controller report.
+
 The integration treats FF82 as authoritative for whether watering is active.
 FF8A supplies the countdown while FF82 reports a running zone. The controller
 returns FF8A to the programmed duration when a run completes; that reset must

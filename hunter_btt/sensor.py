@@ -12,6 +12,10 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE
 
 from .entity import HunterEntity
+from .protocol.second_generation import (
+    FF82_ZONE_ACTIVE_STATES,
+    FF82_ZONE_CLOSED_STATES,
+ )
 
 
 def validated_battery_level(value: object) -> int | None:
@@ -34,9 +38,9 @@ def format_duration(value: object) -> str | None:
 
 def format_valve_state(value: object) -> str:
     """Format an FF82 zone state as controller-reported valve state."""
-    if value == 0x05:
+    if value in FF82_ZONE_ACTIVE_STATES:
         return "Open"
-    if value == 0x01:
+    if value in FF82_ZONE_CLOSED_STATES:
         return "Closed"
     return "Unknown"
 

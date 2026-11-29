@@ -16,6 +16,8 @@ from ..protocol.notifications import decode_countdown
 from ..protocol.second_generation import (
     build_ff83,
     build_ff84,
+    FF82_ZONE_ACTIVE_STATES,
+    FF82_ZONE_CLOSED_STATES,
     merge_android_ff83,
     parse_ff82,
     parse_ff83,
@@ -189,15 +191,18 @@ class HunterBLEManager:
                 self.state[key] = zone_state
                 changed = True
 
-        zone1_running = status.zone1_state == 0x05
-        zone2_running = status.zone2_state == 0x05
+        zone1_running = status.zone1_state in FF82_ZONE_ACTIVE_STATES
+        zone2_running = status.zone2_state in FF82_ZONE_ACTIVE_STATES
         if zone1_running or zone2_running:
             active_zone = 1 if zone1_running else 2
             if not self.state.get("running") or self.state.get("active_zone") != active_zone:
                 self.state["running"] = True
                 self.state["active_zone"] = active_zone
                 changed = True
-        elif status.zone1_state == 0x01 and status.zone2_state == 0x01:
+        elif (
+            status.zone1_state in FF82_ZONE_CLOSED_STATES
+            and status.zone2_state in FF82_ZONE_CLOSED_STATES
+        ):
             if self.state.get("running") or self.state.get("active_zone") != 0:
                 self.state["running"] = False
                 self.state["active_zone"] = 0
@@ -206,9 +211,9 @@ class HunterBLEManager:
 
         if changed:
             def state_label(value: int) -> str:
-                if value == 0x05:
+                if value in FF82_ZONE_ACTIVE_STATES:
                     return "open/running"
-                if value == 0x01:
+                if value in FF82_ZONE_CLOSED_STATES:
                     return "closed/stopped"
                 return f"unknown(0x{value:02x})"
 

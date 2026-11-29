@@ -172,6 +172,29 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_start_accepts_ff82_09_active_state(self):
+        async def emit_ff82_09(uuid, payload):
+            if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
+                hours, minutes, seconds = payload[11:14]
+                self.requested_runtime = hours * 3600 + minutes * 60 + seconds
+                return
+            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+                return
+
+            remaining = max(1, self.requested_runtime - 1)
+            minutes, seconds = divmod(remaining, 60)
+            countdown = bytearray(16)
+            countdown[11] = minutes
+            countdown[12] = seconds
+            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
+            await self.engine.notification(
+                NOTIFY_UUID,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 09 01 80 00"),
+            )
+
+        self.connection.client.on_write = emit_ff82_09
+        await self.engine.start_zone(1, 35)
+
     async def test_zone_two_start_uses_zone_two_config(self):
         await self.engine.start_zone(2, 10)
         self.assertEqual(
