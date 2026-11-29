@@ -107,8 +107,9 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
 
     async def _async_update_data(self) -> HunterState:
         try:
-            if not self._manager.connected:
-                await self._manager.connect()
+            # Check the underlying BLE connection as well as manager state;
+            # a dropped transport can leave the manager flag temporarily true.
+            await self._manager.ensure_connected()
             return await self._manager.refresh()
         except ConfigEntryAuthFailed:
             raise
