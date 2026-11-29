@@ -288,16 +288,22 @@ class HunterBLEManager:
             # the reported time only to the zone FF82 currently marks active.
             zone = countdown.zone
             zone_state = self.state.get(f"zone{zone}_valve_state")
+            current_remaining = self._zone_countdowns[zone].remaining_seconds()
             if (
                 zone_state in FF82_ZONE_ACTIVE_STATES
                 and self.state.get("active_zone") == zone
                 and countdown.remaining_seconds > 0
+                and (
+                    current_remaining <= 0
+                    or countdown.remaining_seconds <= current_remaining
+                )
             ):
                 self._zone_countdowns[zone].synchronize(countdown.remaining_seconds)
                 self._publish_countdown_snapshot()
                 self.state["remaining_seconds"] = (
                     self._zone_countdowns[zone].remaining_seconds()
                 )
+                # Ignore completion resets that increase the remaining time.
                 # No listener notification for each FF8A tick; Phase 4 owns publication.
 
     async def connect(self) -> None:

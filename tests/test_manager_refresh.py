@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from hunter_btt.bluetooth.manager import HunterBLEManager
+from hunter_btt.countdown import ZoneCountdown
 from hunter_btt.const import BATTERY_REFRESH_INTERVAL
 from hunter_btt.models import HunterState
 from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID, COUNTDOWN_UUID, NOTIFY_UUID
@@ -26,6 +27,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager.connection = FakeBatteryConnection()
         manager.state = HunterState()
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager._listeners = set()
         manager._state_callback = None
         manager.ensure_connected = AsyncMock()
@@ -67,7 +69,10 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
             "running": True,
             "active_zone": 1,
             "remaining_seconds": 20,
+            "zone1_valve_state": 0x05,
         })
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
+        manager._zone_countdowns[1].start(20)
         manager._listeners = set()
         manager._state_callback = None
         notified = []
@@ -75,18 +80,18 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
+            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
 
-        # The controller returns to the programmed duration when the cycle
-        # completes; do not interpret that as a countdown increase.
+        # The controller returns to the programmed duration at completion.
+        # Do not interpret that reset as an increase in remaining time.
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
+            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
-        self.assertEqual(notified, [19])
+        self.assertEqual(notified, [])
 
         await manager._handle_notification(
             NOTIFY_UUID,
