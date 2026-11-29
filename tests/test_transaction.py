@@ -127,6 +127,8 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             if uuid != COMMAND_UUID:
                 return
             if payload == START_ARM_PACKET:
+                # Controller may emit an unassigned zone-0 transition record.
+                await self.engine.notification(COUNTDOWN_UUID, bytes(16))
                 remaining = max(1, self.requested_runtime - 1)
                 remaining_minutes, remaining_seconds = divmod(remaining, 60)
                 countdown_payload = bytearray(16)
