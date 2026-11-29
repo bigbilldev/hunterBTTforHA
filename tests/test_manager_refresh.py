@@ -98,6 +98,32 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["zone2_valve_state"], 0x01)
         self.assertEqual(notified[-1], (0x01, 0x01))
 
+    async def test_ff82_09_is_reported_as_open_and_running(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState()
+        manager._listeners = set()
+        manager._state_callback = None
+        notified = []
+        manager.add_listener(
+            lambda state: notified.append(
+                (state.get("running"), state.get("active_zone"))
+            )
+        )
+
+        # Field log: Zone 1 FF82 state 0x09, followed by an FF8A
+        # 29:59 countdown, while the valve was open.
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 00 01 01 01 00 00 09 01 80 00"),
+        )
+
+        self.assertEqual(manager.state["zone1_valve_state"], 0x09)
+        self.assertEqual(manager.state["zone2_valve_state"], 0x01)
+        self.assertTrue(manager.state["running"])
+        self.assertEqual(manager.state["active_zone"], 1)
+        self.assertEqual(notified, [(True, 1)])
+
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager.transaction = HunterTransactionEngine(None)
