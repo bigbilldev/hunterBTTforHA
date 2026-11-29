@@ -11,10 +11,14 @@ FCC0_SERVICE_UUID = FIRST_SERVICE_UUID
 COMMAND_UUID = "0000ff83-0000-1000-8000-00805f9b34fb"
 FF82_UUID = "0000ff82-0000-1000-8000-00805f9b34fb"
 FF86_UUID = "0000ff86-0000-1000-8000-00805f9b34fb"
-FF8B_UUID = "0000ff8b-0000-1000-8000-00805f9b34fb"
 
-BTT_100_MODEL = "BTT-100"
-BTT_200_MODEL = "BTT-200"
+
+class HunterModel(str, Enum):
+    """Valve configuration reported by the controller firmware."""
+
+    UNKNOWN = "unknown"
+    SINGLE_PORT = "1C"
+    DUAL_PORT = "2C"
 
 
 class HunterGeneration(str, Enum):
@@ -32,6 +36,7 @@ class HunterCapabilities:
     generation: HunterGeneration
     zone_count: int
     service_uuid: str | None = None
+    model: HunterModel = HunterModel.UNKNOWN
 
 
 def normalize_android_device_name(device_name: str | None) -> str:
@@ -79,40 +84,40 @@ def detect_generation(
     return HunterGeneration.UNKNOWN
 
 
-def detect_zone_count(
-    characteristic_uuids: set[str] | None,
+def identify_model(
     generation: HunterGeneration,
-    device_name: str | None = None,
-) -> int:
-    """Determine zone count from BTT model identity, falling back to GATT.
-
-    BTT-100 is a single-zone tap timer and BTT-200 is a two-zone tap timer.
-    The advertised model takes precedence over optional second-zone GATT
-    attributes so a BTT-100 is never exposed as a two-zone device.
-    """
-    chars = {str(v).strip().lower() for v in (characteristic_uuids or set())}
-
+    firmware_version: str | None = None,
+) -> HunterModel:
+    """Apply Android 6.1.49's firmware-version valve classification."""
     if generation is HunterGeneration.FIRST:
-        # Android's first protocol exposes the FCC0 family as a single-zone
-        # controller protocol.
+        return HunterModel.SINGLE_PORT
+    if generation is not HunterGeneration.SECOND or not firmware_version:
+        return HunterModel.UNKNOWN
+    version = firmware_version.strip().removeprefix("Version ").strip()
+    try:
+        major = int(version.split(".", 1)[0])
+    except (TypeError, ValueError):
+        return HunterModel.UNKNOWN
+    if major <= 3:
+        return HunterModel.DUAL_PORT
+    if "1C" in firmware_version:
+        return HunterModel.SINGLE_PORT
+    if "2C" in firmware_version:
+        return HunterModel.DUAL_PORT
+    # Android defaults newer firmware without an explicit marker to single-port.
+    return HunterModel.SINGLE_PORT
+
+
+def detect_zone_count(
+    generation: HunterGeneration,
+    firmware_version: str | None = None,
+) -> int:
+    """Determine exposed zones from the identified model, never GATT presence."""
+    model = identify_model(generation, firmware_version)
+    if model is HunterModel.SINGLE_PORT:
         return 1
-
-    if generation is HunterGeneration.SECOND:
-        normalized_name = (device_name or "").strip().upper()
-        if normalized_name.startswith("HUNTER "):
-            normalized_name = normalized_name[len("HUNTER "):].strip()
-        if normalized_name.startswith(BTT_100_MODEL):
-            return 1
-        if normalized_name.startswith(BTT_200_MODEL):
-            return 2
-
-        zone1 = FF86_UUID in chars
-        zone2 = FF8B_UUID in chars
-        if zone1 and zone2:
-            return 2
-        if zone1:
-            return 1
-
+    if model is HunterModel.DUAL_PORT:
+        return 2
     return 0
 
 

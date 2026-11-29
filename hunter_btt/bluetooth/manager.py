@@ -26,6 +26,7 @@ from ..protocol.second_generation import (
 )
 from ..protocol.uuids import (
     BATTERY_LEVEL_UUID,
+    FIRMWARE_REVISION_UUID,
     CLIENT_ID_UUID,
     COMMAND_UUID,
     COUNTDOWN_UUID,
@@ -40,8 +41,10 @@ from ..protocol.generation import (
     SECOND_SERVICE_UUID,
     HunterCapabilities,
     HunterGeneration,
+    HunterModel,
     detect_generation,
     detect_zone_count,
+    identify_model,
     normalize_android_device_name,
 )
 from .client import HunterBLEClient
@@ -301,10 +304,38 @@ class HunterBLEManager:
                     "connected GATT services/characteristics."
                 )
 
+            firmware_version = None
+            model = (
+                HunterModel.SINGLE_PORT
+                if self._generation is HunterGeneration.FIRST
+                else HunterModel.UNKNOWN
+            )
+            if self._generation is HunterGeneration.SECOND:
+                firmware_properties = self.connection.characteristic_properties(
+                    FIRMWARE_REVISION_UUID
+                )
+                if "read" not in firmware_properties:
+                    raise HunterManagerError(
+                        "Second-generation firmware revision "
+                        f"({FIRMWARE_REVISION_UUID}) is not readable; "
+                        f"properties={sorted(firmware_properties) or 'missing'}."
+                    )
+                firmware_payload = await self.connection.read(FIRMWARE_REVISION_UUID)
+                try:
+                    firmware_version = (
+                        firmware_payload.decode("utf-8").rstrip("\x00").strip()
+                    )
+                except UnicodeDecodeError as err:
+                    raise HunterManagerError("Firmware revision is not valid UTF-8.") from err
+                model = identify_model(self._generation, firmware_version)
+                if model is HunterModel.UNKNOWN:
+                    raise HunterManagerError(
+                        f"Unable to classify second-generation firmware {firmware_version!r}."
+                    )
+
             zone_count = detect_zone_count(
-                characteristics,
                 self._generation,
-                device_name=self.name,
+                firmware_version=firmware_version,
             )
             if zone_count < 1:
                 raise HunterManagerError(
@@ -320,6 +351,7 @@ class HunterBLEManager:
                     if self._generation is HunterGeneration.SECOND
                     else FCC0_SERVICE_UUID
                 ),
+                model=model,
             )
 
             self.transaction.set_generation(self._generation)
@@ -358,11 +390,12 @@ class HunterBLEManager:
             await self._notify_state_changed()
 
             _LOGGER.info(
-                "Hunter connected: address=%s name=%r generation=%s zones=%d "
+                "Hunter connected: address=%s name=%r generation=%s model=%s zones=%d "
                 "services=%s",
                 self.address,
                 normalize_android_device_name(self.name),
                 self._generation.value,
+                model.value,
                 zone_count,
                 sorted(services),
             )

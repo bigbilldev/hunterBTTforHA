@@ -12,6 +12,7 @@ from hunter_btt.protocol.uuids import (
     COMMAND_UUID,
     CLIENT_ID_UUID,
     COUNTDOWN_UUID,
+    FIRMWARE_REVISION_UUID,
     NOTIFY_UUID,
     STATUS_NOTIFY_UUID,
     ZONE1_IMAGE_NOTIFY_UUID,
@@ -96,7 +97,16 @@ class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
                 return None
 
             def characteristic_properties(self, uuid):
-                return {"read", "write"} if uuid == COMMAND_UUID else set()
+                if uuid == FIRMWARE_REVISION_UUID:
+                    return {"read"}
+                if uuid == COMMAND_UUID:
+                    return {"read", "write"}
+                return set()
+
+            async def read(self, uuid):
+                if uuid == FIRMWARE_REVISION_UUID:
+                    return b"Version 5.0.1.4 2C"
+                raise AssertionError(f"Unexpected characteristic read: {uuid}")
 
         class FakeTransaction:
             def clear_notification(self, uuid):

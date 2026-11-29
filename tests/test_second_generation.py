@@ -3,7 +3,12 @@
 from datetime import datetime, timezone
 import unittest
 
-from hunter_btt.protocol.generation import HunterGeneration, detect_zone_count
+from hunter_btt.protocol.generation import (
+    HunterGeneration,
+    HunterModel,
+    detect_zone_count,
+    identify_model,
+)
 from hunter_btt.protocol.second_generation import (
     FF83Config,
     build_ff83,
@@ -122,53 +127,49 @@ class SecondGenerationCodecTests(unittest.TestCase):
             build_ff84(datetime(2026, 8, 3, 12, 15, 34))
 
 
-class HunterZoneCountTests(unittest.TestCase):
-    """Verify zone-count selection for BTT-100 and BTT-200 models."""
+class HunterFirmwareModelTests(unittest.TestCase):
+    """Mirror the four firmware branches in Android 6.1.49."""
 
-    def test_btt_100_is_single_zone_even_when_zone_2_gatt_is_present(self):
+    def test_new_firmware_1c_is_single_zone(self):
+        firmware = "Version 5.0.1.4 1C"
         self.assertEqual(
-            detect_zone_count(
-                {
-                    "0000ff86-0000-1000-8000-00805f9b34fb",
-                    "0000ff8b-0000-1000-8000-00805f9b34fb",
-                },
-                HunterGeneration.SECOND,
-                "BTT-100",
-            ),
-            1,
+            identify_model(HunterGeneration.SECOND, firmware), HunterModel.SINGLE_PORT
+        )
+        self.assertEqual(detect_zone_count(HunterGeneration.SECOND, firmware), 1)
+
+    def test_new_firmware_2c_is_two_zones(self):
+        firmware = "Version 5.0.1.4 2C"
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, firmware), HunterModel.DUAL_PORT
+        )
+        self.assertEqual(detect_zone_count(HunterGeneration.SECOND, firmware), 2)
+
+    def test_zone_2_characteristic_does_not_override_single_port_firmware(self):
+        firmware = "Version 5.0.1.4 1C"
+        self.assertEqual(detect_zone_count(HunterGeneration.SECOND, firmware), 1)
+
+    def test_new_firmware_without_marker_defaults_single(self):
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, "Version 5.0.1.4"),
+            HunterModel.SINGLE_PORT,
         )
 
-    def test_hunter_prefixed_btt_100_is_single_zone(self):
+    def test_firmware_major_three_or_lower_defaults_dual(self):
+        firmware = "Version 3.2.0"
+        self.assertEqual(identify_model(HunterGeneration.SECOND, firmware), HunterModel.DUAL_PORT)
+        self.assertEqual(detect_zone_count(HunterGeneration.SECOND, firmware), 2)
+
+    def test_missing_or_unparseable_firmware_is_unknown(self):
         self.assertEqual(
-            detect_zone_count(
-                {
-                    "0000ff86-0000-1000-8000-00805f9b34fb",
-                    "0000ff8b-0000-1000-8000-00805f9b34fb",
-                },
-                HunterGeneration.SECOND,
-                "Hunter BTT-100",
-            ),
-            1,
+            identify_model(HunterGeneration.SECOND, None), HunterModel.UNKNOWN
+        )
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, "unparseable"),
+            HunterModel.UNKNOWN,
         )
 
-    def test_btt_200_is_two_zone(self):
+    def test_first_generation_is_single_zone_without_firmware_read(self):
         self.assertEqual(
-            detect_zone_count(
-                {"0000ff86-0000-1000-8000-00805f9b34fb"},
-                HunterGeneration.SECOND,
-                "BTT-200",
-            ),
-            2,
+            identify_model(HunterGeneration.FIRST), HunterModel.SINGLE_PORT
         )
-
-    def test_unknown_second_generation_model_uses_gatt_fallback(self):
-        self.assertEqual(
-            detect_zone_count(
-                {
-                    "0000ff86-0000-1000-8000-00805f9b34fb",
-                    "0000ff8b-0000-1000-8000-00805f9b34fb",
-                },
-                HunterGeneration.SECOND,
-            ),
-            2,
-        )
+        self.assertEqual(detect_zone_count(HunterGeneration.FIRST), 1)
