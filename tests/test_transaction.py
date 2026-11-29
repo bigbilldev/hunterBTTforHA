@@ -129,20 +129,26 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 return
             if payload == START_ARM_PACKET:
                 # Real devices can emit an unassigned zone-0 report before
-                # the requested zone's countdown confirmation.
-                await self.engine.notification(COUNTDOWN_UUID, bytes(16))
-                await asyncio.sleep(0)
-                remaining = max(1, self.requested_runtime - 1)
-                remaining_minutes, remaining_seconds = divmod(remaining, 60)
-                countdown_payload = bytearray(16)
-                countdown_payload[0] = 0x08
-                countdown_payload[1] = self.requested_zone
-                countdown_payload[11] = remaining_minutes
-                countdown_payload[12] = remaining_seconds
-                await self.engine.notification(
-                    COUNTDOWN_UUID,
-                    bytes(countdown_payload),
-                )
+                # the requested zone's countdown confirmation. Schedule the
+                # notifications after the ARM write returns so the transaction
+                # waiter observes them in order.
+                async def emit_countdowns():
+                    await asyncio.sleep(0.01)
+                    await self.engine.notification(COUNTDOWN_UUID, bytes(16))
+                    await asyncio.sleep(0.01)
+                    remaining = max(1, self.requested_runtime - 1)
+                    remaining_minutes, remaining_seconds = divmod(remaining, 60)
+                    countdown_payload = bytearray(16)
+                    countdown_payload[0] = 0x08
+                    countdown_payload[1] = self.requested_zone
+                    countdown_payload[11] = remaining_minutes
+                    countdown_payload[12] = remaining_seconds
+                    await self.engine.notification(
+                        COUNTDOWN_UUID,
+                        bytes(countdown_payload),
+                    )
+
+                asyncio.create_task(emit_countdowns())
                 status_payload = bytearray.fromhex(
                     "01 00 01 01 01 00 01 01 00 00 05 01 80 00"
                 )
