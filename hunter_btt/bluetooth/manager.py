@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import inspect
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from ..const import BATTERY_REFRESH_INTERVAL
 from ..models import HunterState
 from ..protocol.ff81 import build_ff81_payload
 from ..protocol.notifications import decode_countdown
@@ -87,6 +89,7 @@ class HunterBLEManager:
         self.connected = False
         self._state_callback = None
         self._listeners: set[Any] = set()
+        self._last_battery_refresh: float | None = None
         self.state = HunterState()
 
     @property
@@ -569,13 +572,22 @@ class HunterBLEManager:
         await self._notify_state_changed()
 
     async def refresh(self) -> HunterState:
-        """Refresh the live values exposed to Home Assistant."""
-        await self.refresh_battery()
+        """Refresh battery telemetry when due; live state is notification-driven."""
+        last_refresh = self._last_battery_refresh
+        if (
+            last_refresh is None
+            or time.monotonic() - last_refresh >= BATTERY_REFRESH_INTERVAL.total_seconds()
+        ):
+            await self.refresh_battery()
         return self.state
 
     async def refresh_battery(self) -> int | None:
         """Read the standard BLE Battery Level characteristic."""
         await self.ensure_connected()
+        # Record the attempt time, including failed optional reads, so a
+        # transient GATT error does not trigger another read every watchdog
+        # cycle. Explicit refresh_battery calls still force a fresh attempt.
+        self._last_battery_refresh = time.monotonic()
         try:
             value = await self.connection.read(BATTERY_LEVEL_UUID)
             battery = self._parse_battery_payload(value)
