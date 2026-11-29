@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .bluetooth.manager import HunterBLEManager, HunterManagerError
-from .const import CONF_ADDRESS, CONF_NAME, CONF_PASSCODE, DEFAULT_RUNTIME, DEFAULT_SCAN_INTERVAL
+from .const import CONF_ADDRESS, CONF_NAME, CONF_PASSCODE, DEFAULT_RUNTIME, DEFAULT_CONNECTION_CHECK_INTERVAL
 from .models import HunterState
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
             hass,
             _LOGGER,
             name=self.name,
-            update_interval=DEFAULT_SCAN_INTERVAL,
+            update_interval=DEFAULT_CONNECTION_CHECK_INTERVAL,
         )
         self._remove_listener = self._manager.add_listener(self._manager_state_updated)
 
@@ -107,8 +107,9 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
 
     async def _async_update_data(self) -> HunterState:
         try:
-            if not self._manager.connected:
-                await self._manager.connect()
+            # Check the underlying BLE connection as well as manager state;
+            # a dropped transport can leave the manager flag temporarily true.
+            await self._manager.ensure_connected()
             return await self._manager.refresh()
         except ConfigEntryAuthFailed:
             raise
