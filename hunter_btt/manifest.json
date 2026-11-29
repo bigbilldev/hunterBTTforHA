@@ -1,15 +1,21 @@
 {
   "domain": "hunter_btt",
   "name": "Hunter BTT",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "documentation": "https://github.com/bigbilldev/hunterBTTforHA",
   "issue_tracker": "https://github.com/bigbilldev/hunterBTTforHA/issues",
-  "codeowners": ["@bigbilldev"],
+  "codeowners": [
+    "@bigbilldev"
+  ],
   "config_flow": true,
   "integration_type": "device",
   "iot_class": "local_polling",
-  "dependencies": ["bluetooth_adapters"],
-  "after_dependencies": ["bluetooth"],
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "after_dependencies": [
+    "bluetooth"
+  ],
   "bluetooth": [
     {
       "service_uuid": "0000fcc0-0000-1000-8000-00805f9b34fb",
@@ -24,6 +30,10 @@
       "connectable": false
     }
   ],
-  "requirements": ["bleak>=0.22.3"],
-  "loggers": ["custom_components.hunter_btt"]
+  "requirements": [
+    "bleak>=0.22.3"
+  ],
+  "loggers": [
+    "custom_components.hunter_btt"
+  ]
 }
