@@ -27,7 +27,7 @@ from bleak.exc import BleakError
 
 from ..protocol.generation import HunterGeneration
 from ..protocol.notifications import decode_countdown
-from ..protocol.second_generation import parse_ff82
+from ..protocol.second_generation import FF82_ZONE_ACTIVE_STATES, parse_ff82
 from ..protocol.uuids import (
     COMMAND_UUID,
     COUNTDOWN_UUID,
@@ -473,7 +473,7 @@ class HunterTransactionEngine:
                 status_payload = await ff82_waiter.wait(timeout=8.0)
                 status = parse_ff82(status_payload)
                 zone_state = status.zone1_state if zone == 1 else status.zone2_state
-                if zone_state != 0x05:
+                if zone_state not in FF82_ZONE_ACTIVE_STATES:
                     raise TransactionError(
                         f"FF82 did not confirm Zone {zone} running after START."
                     )
