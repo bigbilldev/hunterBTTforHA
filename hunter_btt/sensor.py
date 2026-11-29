@@ -10,7 +10,9 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
 )
 from homeassistant.const import PERCENTAGE
+from homeassistant.helpers import entity_registry as er
 
+from .const import DOMAIN
 from .entity import HunterEntity
 from .protocol.second_generation import (
     FF82_ZONE_ACTIVE_STATES,
@@ -91,14 +93,35 @@ SENSORS = (
 )
 
 
+def sensors_for_zone_count(zone_count: int) -> tuple[HunterSensorDescription, ...]:
+    """Return only sensor descriptions supported by the controller."""
+    return tuple(
+        description
+        for description in SENSORS
+        if description.zone is None or description.zone <= zone_count
+    )
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Hunter BTT sensors."""
+    """Set up only the sensors supported by this Hunter controller."""
 
     coordinator = entry.runtime_data
+    address_id = coordinator.address.replace(":", "").lower()
+
+    # Remove the Zone 2 sensor left in the entity registry by earlier
+    # integration versions that created it unconditionally for every model.
+    if coordinator.zone_count < 2:
+        entity_registry = er.async_get(hass)
+        zone2_unique_id = f"{address_id}_zone2_zone2_valve_state"
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, zone2_unique_id
+        )
+        if entity_id is not None:
+            entity_registry.async_remove(entity_id)
 
     async_add_entities(
-        HunterSensor(coordinator, desc)
-        for desc in SENSORS
+        HunterSensor(coordinator, description)
+        for description in sensors_for_zone_count(coordinator.zone_count)
     )
 
 
