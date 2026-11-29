@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .bluetooth.manager import HunterBLEManager, HunterManagerError
-from .const import CONF_ADDRESS, CONF_MODEL, CONF_NAME, CONF_PASSCODE, DEFAULT_RUNTIME, DEFAULT_CONNECTION_CHECK_INTERVAL
+from .const import CONF_ADDRESS, CONF_NAME, CONF_PASSCODE, DEFAULT_RUNTIME, DEFAULT_CONNECTION_CHECK_INTERVAL
 from .models import HunterState
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,7 +29,6 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
             address=self._address,
             passcode=config_entry.data.get(CONF_PASSCODE, "0000"),
             name=self.name,
-            model=config_entry.data.get(CONF_MODEL, "auto"),
             zone1_enabled=int(
                 config_entry.options.get(
                     "zone1_enabled",
