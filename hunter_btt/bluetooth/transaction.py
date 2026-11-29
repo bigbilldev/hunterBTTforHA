@@ -462,14 +462,27 @@ class HunterTransactionEngine:
             ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
             try:
                 await self.write(FF83_UUID, arm_payload, response=True)
-                countdown_payload = await ff8a_waiter.wait(timeout=8.0)
-                countdown = decode_countdown(countdown_payload)
-                if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
-                    raise TransactionError(
-                        "FF8A start confirmation was outside the expected "
-                        f"runtime window: received={countdown.remaining_seconds}s "
-                        f"requested={runtime_seconds}s."
-                    )
+                # Zone 0 is a valid unassigned transition report, not
+                # start confirmation. Wait for the requested zone's report.
+                confirmation_deadline = asyncio.get_running_loop().time() + 8.0
+                while True:
+                    remaining_wait = confirmation_deadline - asyncio.get_running_loop().time()
+                    if remaining_wait <= 0:
+                        raise TransactionTimeout(
+                            "Timed out waiting for a zone-specific FF8A start confirmation."
+                        )
+                    countdown_payload = await ff8a_waiter.wait(timeout=remaining_wait)
+                    countdown = decode_countdown(countdown_payload)
+                    if countdown.zone != zone:
+                        ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
+                        continue
+                    if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
+                        raise TransactionError(
+                            "FF8A start confirmation was outside the expected "
+                            f"runtime window: received={countdown.remaining_seconds}s "
+                            f"requested={runtime_seconds}s."
+                        )
+                    break
                 status_payload = await ff82_waiter.wait(timeout=8.0)
                 status = parse_ff82(status_payload)
                 zone_state = status.zone1_state if zone == 1 else status.zone2_state
