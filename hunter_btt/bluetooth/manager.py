@@ -334,7 +334,6 @@ class HunterBLEManager:
                     )
 
             zone_count = detect_zone_count(
-                characteristics,
                 self._generation,
                 firmware_version=firmware_version,
             )

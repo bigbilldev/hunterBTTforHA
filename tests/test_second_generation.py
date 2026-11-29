@@ -132,8 +132,10 @@ class HunterFirmwareModelTests(unittest.TestCase):
 
     def test_new_firmware_1c_is_single_zone(self):
         firmware = "Version 5.0.1.4 1C"
-        self.assertEqual(identify_model(HunterGeneration.SECOND, firmware), HunterModel.SINGLE_PORT)
-        self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, firmware), 1)
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, firmware), HunterModel.SINGLE_PORT
+        )
+        self.assertEqual(detect_zone_count(HunterGeneration.SECOND, firmware), 1)
 
     def test_new_firmware_2c_is_two_zones(self):
         firmware = "Version 5.0.1.4 2C"
@@ -152,9 +154,15 @@ class HunterFirmwareModelTests(unittest.TestCase):
         self.assertEqual(detect_zone_count(set(), HunterGeneration.SECOND, firmware), 2)
 
     def test_missing_or_unparseable_firmware_is_unknown(self):
-        self.assertEqual(identify_model(HunterGeneration.SECOND, None), HunterModel.UNKNOWN)
-        self.assertEqual(identify_model(HunterGeneration.SECOND, "unparseable"), HunterModel.UNKNOWN)
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, None), HunterModel.UNKNOWN
+        )
+        self.assertEqual(
+            identify_model(HunterGeneration.SECOND, "unparseable"), HunterModel.UNKNOWN
+        )
 
     def test_first_generation_is_single_zone_without_firmware_read(self):
-        self.assertEqual(identify_model(HunterGeneration.FIRST), HunterModel.SINGLE_PORT)
-        self.assertEqual(detect_zone_count(set(), HunterGeneration.FIRST), 1)
+        self.assertEqual(
+            identify_model(HunterGeneration.FIRST), HunterModel.SINGLE_PORT
+        )
+        self.assertEqual(detect_zone_count(HunterGeneration.FIRST), 1)

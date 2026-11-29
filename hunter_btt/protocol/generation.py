@@ -109,7 +109,6 @@ def identify_model(
 
 
 def detect_zone_count(
-    characteristic_uuids: set[str] | None,
     generation: HunterGeneration,
     firmware_version: str | None = None,
 ) -> int:
