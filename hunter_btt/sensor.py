@@ -12,7 +12,10 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE
 
 from .entity import HunterEntity
-from .protocol.second_generation import FF82_ZONE_ACTIVE_STATES, FF82_ZONE_CLOSED_STATES
+from .protocol.second_generation import (
+    FF82_ZONE_ACTIVE_STATES,
+    FF82_ZONE_CLOSED_STATES,
+ )
 
 
 def validated_battery_level(value: object) -> int | None:
