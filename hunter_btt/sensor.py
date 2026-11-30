@@ -158,9 +158,7 @@ class HunterSensor(HunterEntity, SensorEntity):
                 self.coordinator.zone_runtime(description.zone or 1)
             )
         if description.value_key == "zone_deadline":
-            deadline = self.coordinator.data.get("zone_deadlines", {}).get(
-                description.zone or 1
-            )
+            deadline = self.coordinator.zone_deadline(description.zone or 1)
             if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
                 return None
             return datetime.fromtimestamp(deadline, tz=timezone.utc)
