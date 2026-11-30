@@ -11,6 +11,17 @@ from hunter_btt.protocol.uuids import BATTERY_LEVEL_UUID, COUNTDOWN_UUID, NOTIFY
 from hunter_btt.bluetooth.transaction import HunterTransactionEngine
 
 
+class FakeClock:
+    def __init__(self, now):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 class FakeBatteryConnection:
     def __init__(self):
         self.read_count = 0
@@ -73,7 +84,19 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
             "remaining_seconds": 20,
             "zone1_valve_state": 0x05,
         })
+        monotonic = FakeClock(100.0)
+        wall = FakeClock(1_700_000_000.0)
+        manager._zone_countdowns[1] = ZoneCountdown(
+            clock=monotonic,
+            wall_clock=wall,
+        )
         manager._zone_countdowns[1].start(20)
+        manager.state["zone_deadlines"] = {
+            1: int(manager._zone_countdowns[1].deadline_timestamp),
+            2: None,
+        }
+        monotonic.advance(1)
+        wall.advance(1)
         manager._listeners = set()
         manager._state_callback = None
         notified = []
@@ -100,7 +123,45 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(manager.state["running"])
         self.assertEqual(manager.state["remaining_seconds"], 0)
+        self.assertEqual(manager.state["zone_deadlines"], {1: None, 2: None})
         self.assertEqual(notified[-1], 0)
+
+
+    async def test_ff8a_material_deadline_correction_is_published(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        monotonic = FakeClock(100.0)
+        wall = FakeClock(1_700_000_000.0)
+        manager._zone_countdowns = {
+            1: ZoneCountdown(clock=monotonic, wall_clock=wall),
+            2: ZoneCountdown(clock=monotonic, wall_clock=wall),
+        }
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState({
+            "running": True,
+            "active_zone": 1,
+            "remaining_seconds": 20,
+            "zone1_valve_state": 0x05,
+            "zone_deadlines": {1: 1_700_000_020, 2: None},
+        })
+        manager._zone_countdowns[1].start(20)
+        manager._listeners = set()
+        manager._state_callback = None
+        published = []
+        manager.add_listener(
+            lambda state: published.append(state["zone_deadlines"][1])
+        )
+
+        # Five seconds later, the controller's 12-second report moves the
+        # deadline three seconds earlier: this is a meaningful correction.
+        monotonic.advance(5)
+        wall.advance(5)
+        payload = bytes.fromhex(
+            "08 01 00 00 00 00 00 00 00 00 00 00 0C 00 00 00"
+        )
+        await manager._handle_notification(COUNTDOWN_UUID, payload)
+
+        self.assertEqual(manager.state["zone_deadlines"][1], 1_700_000_017)
+        self.assertEqual(published, [1_700_000_017])
 
     async def test_ff82_updates_per_zone_controller_valve_state(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
