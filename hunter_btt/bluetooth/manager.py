@@ -668,7 +668,7 @@ class HunterBLEManager:
         self.state["remaining_seconds"] = 0
         for countdown in self._zone_countdowns.values():
             countdown.stop()
-        self._publish_countdown_snapshot(force_deadlines=True)
+        self._publish_countdown_snapshot()
         await self._notify_state_changed()
 
     async def refresh(self) -> HunterState:
