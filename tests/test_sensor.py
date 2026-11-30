@@ -1,6 +1,7 @@
 """Tests for Home Assistant sensor value formatting."""
 
 import unittest
+from datetime import timezone
 
 from hunter_btt.sensor import (
     format_deadline,
@@ -25,7 +26,7 @@ class DeadlineSensorTests(unittest.TestCase):
     def test_formats_unix_deadline_as_utc_datetime(self):
         result = format_deadline(1_700_000_000)
         self.assertIsNotNone(result)
-        self.assertEqual(result.tzinfo, __import__("datetime").timezone.utc)
+        self.assertEqual(result.tzinfo, timezone.utc)
         self.assertEqual(result.timestamp(), 1_700_000_000)
 
     def test_rejects_invalid_deadline_values(self):
