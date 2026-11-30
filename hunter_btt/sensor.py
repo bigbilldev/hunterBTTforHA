@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -68,6 +69,22 @@ SENSORS = (
         name="Remaining Time",
         value_key="remaining_seconds",
         icon="mdi:timer-outline",
+    ),
+    HunterSensorDescription(
+        key="zone1_end_time",
+        name="Zone 1 End Time",
+        value_key="zone_deadline",
+        icon="mdi:clock-end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        zone=1,
+    ),
+    HunterSensorDescription(
+        key="zone2_end_time",
+        name="Zone 2 End Time",
+        value_key="zone_deadline",
+        icon="mdi:clock-end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        zone=2,
     ),
     HunterSensorDescription(
         key="runtime",
@@ -140,6 +157,13 @@ class HunterSensor(HunterEntity, SensorEntity):
             return format_duration(
                 self.coordinator.zone_runtime(description.zone or 1)
             )
+        if description.value_key == "zone_deadline":
+            deadline = self.coordinator.data.get("zone_deadlines", {}).get(
+                description.zone or 1
+            )
+            if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
+                return None
+            return datetime.fromtimestamp(deadline, tz=timezone.utc)
         if description.value_key.endswith("_valve_state"):
             return format_valve_state(
                 self.coordinator.data.get(description.value_key)
