@@ -188,12 +188,34 @@ class HunterBLEManager:
             )
         return level
 
-    def _publish_countdown_snapshot(self) -> None:
-        """Copy per-zone countdown values into shared manager state."""
+    def _publish_countdown_snapshot(self, *, force_deadlines: bool = False) -> bool:
+        """Publish countdown snapshots and materially changed wall-clock deadlines.
+
+        FF8A arrives once per second. The local monotonic deadlines keep ticking,
+        but the HA-facing deadline is only replaced when synchronization moves
+        it by at least two seconds (or when a countdown starts/stops).
+        """
+        previous_deadlines = dict(
+            self.state.get("zone_deadlines", {1: None, 2: None})
+        )
+        published_deadlines = dict(previous_deadlines)
         self.state["zone_countdowns"] = {
             zone: countdown.remaining_seconds()
             for zone, countdown in self._zone_countdowns.items()
         }
+        for zone, countdown in self._zone_countdowns.items():
+            candidate = countdown.deadline_timestamp
+            previous = previous_deadlines.get(zone)
+            if candidate is None:
+                published_deadlines[zone] = None
+            elif (
+                force_deadlines
+                or previous is None
+                or abs(candidate - float(previous)) >= 2
+            ):
+                published_deadlines[zone] = int(round(candidate))
+        self.state["zone_deadlines"] = published_deadlines
+        return published_deadlines != previous_deadlines
 
     def _apply_ff82_status(self, status) -> bool:
         """Apply controller-reported per-zone state from an FF82 record."""
@@ -213,7 +235,8 @@ class HunterBLEManager:
             self._zone_countdowns[1].stop()
         if status.zone2_state in FF82_ZONE_CLOSED_STATES:
             self._zone_countdowns[2].stop()
-        self._publish_countdown_snapshot()
+        if self._publish_countdown_snapshot():
+            changed = True
 
         zone1_running = status.zone1_state in FF82_ZONE_ACTIVE_STATES
         zone2_running = status.zone2_state in FF82_ZONE_ACTIVE_STATES
@@ -304,12 +327,14 @@ class HunterBLEManager:
                 )
             ):
                 self._zone_countdowns[zone].synchronize(countdown.remaining_seconds)
-                self._publish_countdown_snapshot()
+                deadline_changed = self._publish_countdown_snapshot()
                 self.state["remaining_seconds"] = (
                     self._zone_countdowns[zone].remaining_seconds()
                 )
                 # Ignore completion resets that increase the remaining time.
-                # No listener notification for each FF8A tick; Phase 4 owns publication.
+                # Publish only a material deadline correction, never each FF8A tick.
+                if deadline_changed:
+                    await self._notify_state_changed()
 
     async def connect(self) -> None:
         """Connect, enumerate GATT, then identify protocol and zones."""
@@ -626,7 +651,7 @@ class HunterBLEManager:
         current = self._zone_countdowns[zone].remaining_seconds()
         if current <= 0 or current > runtime:
             self._zone_countdowns[zone].start(runtime)
-        self._publish_countdown_snapshot()
+        self._publish_countdown_snapshot(force_deadlines=True)
         self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
         await self._notify_state_changed()
 
@@ -641,7 +666,7 @@ class HunterBLEManager:
         self.state["remaining_seconds"] = 0
         for countdown in self._zone_countdowns.values():
             countdown.stop()
-        self._publish_countdown_snapshot()
+        self._publish_countdown_snapshot(force_deadlines=True)
         await self._notify_state_changed()
 
     async def refresh(self) -> HunterState:
