@@ -40,7 +40,9 @@ class RuntimeUnitTests(unittest.TestCase):
 
     def test_manual_runtime_sensor_exposes_minutes(self):
         entity = SimpleNamespace(
-            entity_description=SENSORS[2],
+            entity_description=next(
+                item for item in SENSORS if item.value_key == "runtime"
+            ),
             coordinator=SimpleNamespace(zone_runtime=lambda zone: 900),
         )
         self.assertEqual(HunterSensor.native_value.fget(entity), "15:00")
