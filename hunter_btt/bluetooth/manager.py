@@ -246,6 +246,10 @@ class HunterBLEManager:
                 self.state["running"] = True
                 self.state["active_zone"] = active_zone
                 changed = True
+            remaining = self._zone_countdowns[active_zone].remaining_seconds()
+            if self.state.get("remaining_seconds") != remaining:
+                self.state["remaining_seconds"] = remaining
+                changed = True
         elif (
             status.zone1_state in FF82_ZONE_CLOSED_STATES
             and status.zone2_state in FF82_ZONE_CLOSED_STATES
