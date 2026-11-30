@@ -15,7 +15,6 @@ class RuntimeUnitTests(unittest.TestCase):
         self.assertEqual(format_duration(1), "00:01")
         self.assertEqual(format_duration(3600), "60:00")
 
-
     def test_ff82_09_formats_as_open(self):
         self.assertEqual(format_valve_state(0x09), "Open")
 
@@ -47,12 +46,15 @@ class RuntimeUnitTests(unittest.TestCase):
         )
         self.assertEqual(HunterSensor.native_value.fget(entity), "15:00")
 
-    def test_remaining_time_sensor_exposes_minutes(self):
+    def test_zone_end_time_sensor_exposes_timestamp(self):
         entity = SimpleNamespace(
-            entity_description=SENSORS[1],
-            coordinator=SimpleNamespace(data={"remaining_seconds": 420}),
+            entity_description=next(
+                item for item in SENSORS if item.key == "zone1_end_time"
+            ),
+            coordinator=SimpleNamespace(zone_deadline=lambda zone: 1_700_000_000),
         )
-        self.assertEqual(HunterSensor.native_value.fget(entity), "07:00")
+        value = HunterSensor.native_value.fget(entity)
+        self.assertEqual(value.timestamp(), 1_700_000_000)
 
     def test_number_entity_exposes_manual_runtime_in_minutes(self):
         entity = SimpleNamespace(

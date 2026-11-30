@@ -40,6 +40,7 @@ class SensorZoneCapabilityTests(unittest.TestCase):
         keys = {description.key for description in sensors_for_zone_count(1)}
         self.assertIn("zone1_valve_state", keys)
         self.assertIn("zone1_end_time", keys)
+        self.assertNotIn("remaining_time", keys)
         self.assertNotIn("zone2_valve_state", keys)
         self.assertNotIn("zone2_end_time", keys)
 
@@ -49,6 +50,7 @@ class SensorZoneCapabilityTests(unittest.TestCase):
         self.assertIn("zone2_valve_state", keys)
         self.assertIn("zone1_end_time", keys)
         self.assertIn("zone2_end_time", keys)
+        self.assertNotIn("remaining_time", keys)
 
 
 if __name__ == "__main__":

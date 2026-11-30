@@ -36,7 +36,7 @@ tap_action:
 
 Copy the card and change the entity to `sensor.hunter_btt_zone_2_end_time` and the name to `Zone 2`. Zone 2's end-time sensor is created only for a two-zone controller.
 
-The existing **Remaining Time** sensor remains a Home Assistant snapshot for automations and history. It is intentionally not updated every second. Use the End Time timestamp for a continuously ticking dashboard display.
+The per-zone **End Time** timestamp is the supported countdown sensor. The legacy **Remaining Time** sensor is retired; existing registry entries are removed during setup. Use the End Time timestamp for a continuously ticking dashboard display.
 
 ## Phase 4 publication behavior
 
@@ -58,14 +58,14 @@ Run these tests with the controller in a safe, supervised watering setup. Do not
 | Stop | Stop a few seconds after start | FF82 confirms stopped; End Time clears; dashboard returns to Idle |
 | Zone 2 | Repeat start/stop on Zone 2 (BTT-200 only) | Only Zone 2's deadline is populated; Zone 1 remains idle |
 | Synchronization | Compare the published deadline with the FF8A countdown after start and during watering | Deadline remains stable across normal one-second FF8A ticks; a correction of at least two seconds is published |
-| Expiration | Run a short duration to natural completion | Dashboard reaches Complete at the deadline; FF82 stopped state clears the End Time and Remaining Time |
+| Expiration | Run a short duration to natural completion | Dashboard reaches Complete at the deadline; FF82 stopped state clears the End Time |
 | Reconnect | While watering, briefly interrupt BLE reachability, then restore it | Countdown continues from its local deadline; reconnect restores FF82 state and FF8A can correct the deadline without restarting the run |
 | Activity | Observe Home Assistant Activity/Logbook and entity history during a run | No per-second Home Assistant updates from FF8A; start/stop and genuine state/deadline corrections remain visible |
 
 ### Evidence to collect
 
 - Screenshot of the Zone 1/Zone 2 dashboard cards at start, mid-run, and after stop/expiration.
-- Sensor history for each End Time entity and the Remaining Time entity.
+- Sensor history for each End Time entity and verify the retired Remaining Time entity is no longer present.
 - Activity/Logbook entries for the same interval.
 - Log excerpt showing FF82 active, several FF8A ticks, FF82 stopped, and any reconnect/synchronization events.
 

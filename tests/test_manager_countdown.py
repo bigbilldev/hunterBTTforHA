@@ -61,6 +61,44 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["zone_countdowns"], {1: 0, 2: 0})
         self.assertFalse(manager.state["running"])
 
+    async def test_stop_clears_deadlines_and_publishes_without_type_error(self):
+        manager = self._manager()
+        monotonic = FakeClock(100.0)
+        wall = FakeClock(1_700_000_000.0)
+        manager._zone_countdowns = {
+            1: ZoneCountdown(clock=monotonic, wall_clock=wall),
+            2: ZoneCountdown(clock=monotonic, wall_clock=wall),
+        }
+        manager._zone_countdowns[1].start(600)
+        manager.state["running"] = True
+        manager.state["active_zone"] = 1
+        manager.state["zone_deadlines"] = {
+            1: 1_700_000_600,
+            2: None,
+        }
+        manager.connected = True
+        manager.ensure_connected = self._async_noop
+        manager.command_readiness_issue = lambda: None
+        manager.transaction = type(
+            "StopTransaction",
+            (),
+            {"stop": self._async_noop},
+        )()
+        calls = []
+        manager._listeners = {lambda state: calls.append(dict(state))}
+
+        await manager.stop()
+
+        self.assertFalse(manager.state["running"])
+        self.assertEqual(manager.state["active_zone"], 0)
+        self.assertEqual(manager.state["remaining_seconds"], 0)
+        self.assertEqual(manager.state["zone_deadlines"], {1: None, 2: None})
+        self.assertEqual(len(calls), 1)
+
+    @staticmethod
+    async def _async_noop(*args, **kwargs):
+        return None
+
     async def test_ff8a_initial_sync_publishes_deadline_but_ticks_stay_internal(self):
         manager = self._manager()
         monotonic = FakeClock(100.0)
