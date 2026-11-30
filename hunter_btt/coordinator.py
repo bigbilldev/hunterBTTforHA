@@ -101,6 +101,13 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
     def zone_runtime(self, zone: int) -> int:
         return int(self.data.get("zones", {}).get(zone, {}).get("runtime", DEFAULT_RUNTIME))
 
+    def zone_deadline(self, zone: int) -> int | None:
+        """Return the published Unix deadline for a zone's active watering run."""
+        value = self.data.get("zone_deadlines", {}).get(zone)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(value)
+
     def timer_enabled(self, zone: int) -> bool:
         return bool(self.data.get("zones", {}).get(zone, {}).get("timer", {}).get("enabled", False))
 
