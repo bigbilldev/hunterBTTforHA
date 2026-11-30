@@ -209,7 +209,7 @@ class HunterBLEManager:
             if candidate is None:
                 published_deadlines[zone] = None
             elif (
-                force_deadlines
+                (force_deadlines and previous is None)
                 or previous is None
                 or abs(candidate - float(previous)) >= 2
             ):
