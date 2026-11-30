@@ -8,11 +8,9 @@ Second-generation manual control follows the captured Android BLE sequence:
 STOP is one FF83 write using the captured STOP command. No FF83 read is
 performed before either operation.
 
-Second-generation connection initialization is performed by the BLE manager
-using the FF82/FF83/FF84 codecs. FF81 remains intentionally excluded: the
-observed 14-byte FF81 value must not be treated as a passcode or hard-coded
-because it differs from the four-byte serializer in the separately inspected
-6.1.7 APK.
+Second-generation connection initialization is performed by the BLE manager.
+It reads the current six-byte client ID from FFA5 and builds the FF81 payload
+dynamically, then performs the captured FF82/FF83/FF84 initialization flow.
 """
 
 from __future__ import annotations
@@ -194,9 +192,6 @@ class HunterTransactionEngine:
         self._notification_sequence: dict[str, int] = {}
         self._notification_waiters: dict[str, set[NotificationWaiter]] = {}
         self._ff83_write_sequence = 0
-        self._last_ff83_write_id: int | None = None
-        self._last_ff83_command: str | None = None
-        self._last_ff83_write_at: datetime | None = None
         self._generation = HunterGeneration.UNKNOWN
 
     @property
@@ -226,33 +221,6 @@ class HunterTransactionEngine:
         self._last_ack = value
         self._ack_event.set()
         event = self._notification_events.get(key)
-        received_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-        if key in (NOTIFY_UUID, COUNTDOWN_UUID):
-            characteristic_name = "FF82" if key == NOTIFY_UUID else "FF8A"
-            last_write_id = self._last_ff83_write_id
-            last_write_command = self._last_ff83_command
-            last_write_age_ms = (
-                round(
-                    (datetime.now(timezone.utc) - self._last_ff83_write_at).total_seconds()
-                    * 1000
-                )
-                if self._last_ff83_write_at is not None
-                else None
-            )
-            _LOGGER.debug(
-                "Hunter %s notification cached at=%s sequence=%d payload_len=%d "
-                "payload=%s waiter_registered=%s last_ff83_write_id=%s "
-                "last_ff83_command=%s last_ff83_write_age_ms=%s",
-                characteristic_name,
-                received_at,
-                sequence,
-                len(value),
-                value.hex(" "),
-                event is not None or bool(self._notification_waiters.get(key)),
-                last_write_id,
-                last_write_command,
-                last_write_age_ms,
-            )
         if event is not None:
             event.set()
         for waiter in tuple(self._notification_waiters.get(key, ())):
@@ -277,8 +245,6 @@ class HunterTransactionEngine:
         event = self._notification_events.get(key)
         if event is not None:
             event.clear()
-        if key == "0000ff82-0000-1000-8000-00805f9b34fb":
-            _LOGGER.debug("Hunter FF82 notification cache cleared for new connection")
 
     async def wait_for_notification(
         self,
@@ -383,9 +349,6 @@ class HunterTransactionEngine:
                     None,
                 )
                 handle = handle_getter(target) if callable(handle_getter) else None
-                self._last_ff83_write_id = write_id
-                self._last_ff83_command = command_name
-                self._last_ff83_write_at = started_at
                 _LOGGER.info(
                     "Hunter FF83 write begin at=%s write_id=%d attempt=%d/%d "
                     "command=%s handle=%s response=%s payload=%s "
