@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -38,6 +39,16 @@ def format_duration(value: object) -> str | None:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def format_deadline(value: object) -> datetime | None:
+    """Convert a published Unix deadline into a timezone-aware timestamp."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(value, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def format_valve_state(value: object) -> str:
     """Format an FF82 zone state as controller-reported valve state."""
     if value in FF82_ZONE_ACTIVE_STATES:
@@ -68,6 +79,22 @@ SENSORS = (
         name="Remaining Time",
         value_key="remaining_seconds",
         icon="mdi:timer-outline",
+    ),
+    HunterSensorDescription(
+        key="zone1_end_time",
+        name="Zone 1 End Time",
+        value_key="zone_deadline",
+        icon="mdi:clock-end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        zone=1,
+    ),
+    HunterSensorDescription(
+        key="zone2_end_time",
+        name="Zone 2 End Time",
+        value_key="zone_deadline",
+        icon="mdi:clock-end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        zone=2,
     ),
     HunterSensorDescription(
         key="runtime",
@@ -140,6 +167,9 @@ class HunterSensor(HunterEntity, SensorEntity):
             return format_duration(
                 self.coordinator.zone_runtime(description.zone or 1)
             )
+        if description.value_key == "zone_deadline":
+            deadline = self.coordinator.zone_deadline(description.zone or 1)
+            return format_deadline(deadline)
         if description.value_key.endswith("_valve_state"):
             return format_valve_state(
                 self.coordinator.data.get(description.value_key)

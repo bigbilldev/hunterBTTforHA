@@ -13,6 +13,7 @@ class ZoneCountdown:
     """A single zone's countdown, independent of other zones."""
 
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
+    wall_clock: Callable[[], float] = field(default=time.time, repr=False)
     _deadline: float | None = field(default=None, init=False, repr=False)
 
     def start(self, seconds: int) -> None:
@@ -48,3 +49,10 @@ class ZoneCountdown:
     def deadline(self) -> float | None:
         """Return the monotonic deadline for internal scheduling/testing."""
         return self._deadline
+
+    @property
+    def deadline_timestamp(self) -> float | None:
+        """Return the corresponding Unix timestamp for HA publication."""
+        if self._deadline is None:
+            return None
+        return self.wall_clock() + (self._deadline - self.clock())
