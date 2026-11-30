@@ -477,10 +477,21 @@ class HunterTransactionEngine:
                     # transitioning into a manually started zone. Treat that
                     # report as countdown evidence only; FF82 below remains
                     # authoritative for confirming the requested active zone.
-                    if countdown.zone not in (0, zone):
+                    in_runtime_window = (
+                        max(0, runtime_seconds - 3)
+                        <= countdown.remaining_seconds
+                        <= runtime_seconds
+                    )
+                    if countdown.zone == 0 and not in_runtime_window:
+                        # Zone 0 is only useful when it carries the expected
+                        # countdown. Ignore empty/transition reports and keep
+                        # waiting for a qualifying FF8A notification.
                         ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
                         continue
-                    if not max(0, runtime_seconds - 3) <= countdown.remaining_seconds <= runtime_seconds:
+                    if countdown.zone != zone and countdown.zone != 0:
+                        ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
+                        continue
+                    if not in_runtime_window:
                         raise TransactionError(
                             "FF8A start confirmation was outside the expected "
                             f"runtime window: received={countdown.remaining_seconds}s "
