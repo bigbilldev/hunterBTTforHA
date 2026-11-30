@@ -75,12 +75,6 @@ SENSORS = (
         device_class=SensorDeviceClass.BATTERY,
     ),
     HunterSensorDescription(
-        key="remaining_time",
-        name="Remaining Time",
-        value_key="remaining_seconds",
-        icon="mdi:timer-outline",
-    ),
-    HunterSensorDescription(
         key="zone1_end_time",
         name="Zone 1 End Time",
         value_key="zone_deadline",
@@ -135,10 +129,19 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     address_id = coordinator.address.replace(":", "").lower()
 
+    # Remove retired entities from older integration versions so they do
+    # not remain as unavailable/orphaned entries after the platform update.
+    entity_registry = er.async_get(hass)
+    remaining_unique_id = f"{address_id}_remaining_time"
+    remaining_entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, remaining_unique_id
+    )
+    if remaining_entity_id is not None:
+        entity_registry.async_remove(remaining_entity_id)
+
     # Remove the Zone 2 sensor left in the entity registry by earlier
     # integration versions that created it unconditionally for every model.
     if coordinator.zone_count < 2:
-        entity_registry = er.async_get(hass)
         zone2_unique_id = f"{address_id}_zone2_zone2_valve_state"
         entity_id = entity_registry.async_get_entity_id(
             "sensor", DOMAIN, zone2_unique_id
