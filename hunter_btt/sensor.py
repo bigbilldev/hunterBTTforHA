@@ -39,6 +39,16 @@ def format_duration(value: object) -> str | None:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def format_deadline(value: object) -> datetime | None:
+    """Convert a published Unix deadline into a timezone-aware timestamp."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(value, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def format_valve_state(value: object) -> str:
     """Format an FF82 zone state as controller-reported valve state."""
     if value in FF82_ZONE_ACTIVE_STATES:
@@ -159,9 +169,7 @@ class HunterSensor(HunterEntity, SensorEntity):
             )
         if description.value_key == "zone_deadline":
             deadline = self.coordinator.zone_deadline(description.zone or 1)
-            if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
-                return None
-            return datetime.fromtimestamp(deadline, tz=timezone.utc)
+            return format_deadline(deadline)
         if description.value_key.endswith("_valve_state"):
             return format_valve_state(
                 self.coordinator.data.get(description.value_key)
