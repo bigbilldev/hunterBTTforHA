@@ -188,7 +188,7 @@ class HunterBLEManager:
             )
         return level
 
-    def _publish_countdown_snapshot(self, *, force_deadlines: bool = False) -> bool:
+    def _publish_countdown_snapshot(self) -> bool:
         """Publish countdown snapshots and materially changed wall-clock deadlines.
 
         FF8A arrives once per second. The local monotonic deadlines keep ticking,
@@ -209,8 +209,7 @@ class HunterBLEManager:
             if candidate is None:
                 published_deadlines[zone] = None
             elif (
-                (force_deadlines and previous is None)
-                or previous is None
+                previous is None
                 or abs(candidate - float(previous)) >= 2
             ):
                 published_deadlines[zone] = int(round(candidate))
@@ -655,7 +654,7 @@ class HunterBLEManager:
         current = self._zone_countdowns[zone].remaining_seconds()
         if current <= 0 or current > runtime:
             self._zone_countdowns[zone].start(runtime)
-        self._publish_countdown_snapshot(force_deadlines=True)
+        self._publish_countdown_snapshot()
         self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
         await self._notify_state_changed()
 
