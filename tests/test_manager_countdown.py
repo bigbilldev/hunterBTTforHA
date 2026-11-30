@@ -19,6 +19,17 @@ class FakeTransaction:
         return None
 
 
+class FakeClock:
+    def __init__(self, now):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
     def _manager(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
@@ -50,13 +61,36 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["zone_countdowns"], {1: 0, 2: 0})
         self.assertFalse(manager.state["running"])
 
-    async def test_ff8a_tick_updates_internal_state_without_listener_publication(self):
+    async def test_ff8a_initial_sync_publishes_deadline_but_ticks_stay_internal(self):
         manager = self._manager()
+        monotonic = FakeClock(100.0)
+        wall = FakeClock(1_700_000_000.0)
+        manager._zone_countdowns = {
+            1: ZoneCountdown(clock=monotonic, wall_clock=wall),
+            2: ZoneCountdown(clock=monotonic, wall_clock=wall),
+        }
         calls = []
         manager._listeners = {lambda state: calls.append(dict(state))}
         await manager._handle_notification(NOTIFY_UUID, FF82_ZONE1_RUNNING)
         calls.clear()
+
+        # First FF8A synchronization establishes the published deadline.
         await manager._handle_notification(COUNTDOWN_UUID, FF8A_ZONE1_405_SECONDS)
+        self.assertEqual(len(calls), 1)
+        first_deadline = manager.state["zone_deadlines"][1]
+        self.assertEqual(first_deadline, 1_700_000_405)
+
+        # A normal one-second FF8A tick leaves the deadline unchanged and
+        # must not publish another Home Assistant state update.
+        calls.clear()
+        monotonic.advance(1)
+        wall.advance(1)
+        await manager._handle_notification(
+            COUNTDOWN_UUID,
+            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 06 2C 00 00 00"),
+        )
+        self.assertEqual(manager.state["remaining_seconds"], 404)
+        self.assertEqual(manager.state["zone_deadlines"][1], first_deadline)
         self.assertEqual(calls, [])
 
 
