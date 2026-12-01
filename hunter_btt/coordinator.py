@@ -48,6 +48,7 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name=self.name,
             update_interval=DEFAULT_CONNECTION_CHECK_INTERVAL,
         )
