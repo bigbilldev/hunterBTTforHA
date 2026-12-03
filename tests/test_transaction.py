@@ -127,7 +127,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 return
             if uuid != COMMAND_UUID:
                 return
-            if payload in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
+            if payload in (
+                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+            ):
                 # Real devices can emit an unassigned zone-0 report before
                 # the requested zone's countdown confirmation. Schedule the
                 # notifications after the ARM write returns so the transaction
@@ -190,7 +193,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
+            if uuid != COMMAND_UUID or payload not in (
+                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+            ):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
@@ -215,7 +221,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
+            if uuid != COMMAND_UUID or payload not in (
+                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+            ):
                 return
 
             # This matches the observed device report: byte 1 is zero,
@@ -243,7 +252,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
+            if uuid != COMMAND_UUID or payload not in (
+                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+            ):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
