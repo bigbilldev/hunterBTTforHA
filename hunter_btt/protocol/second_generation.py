@@ -158,51 +158,6 @@ def merge_android_ff83(
     )
 
 
-def build_zone_stop_ff83(
-    current: FF83Config,
-    status: FF82Status,
-    zone: int,
-) -> FF83Config:
-    """Build a single-zone STOP while preserving the other zone.
-
-    FF82 is authoritative for the non-target zone's enable/mode/manual state.
-    Retain its external-manual indication as manual-enabled: the corresponding
-    Android duration gate is not represented by this codec, so this errs on
-    the side of not interrupting another zone until a BT capture validates it.
-    """
-    if zone not in (1, 2):
-        raise ValueError(f"Unsupported zone {zone}; expected 1 or 2")
-
-    if zone == 1:
-        target_enabled = current.zone1_enabled
-        return replace(
-            current,
-            zone1_enabled=(
-                0 if target_enabled == 0 else 2
-            ) if status.zone1_state in (2, 5, 9, 17) else target_enabled,
-            zone1_enable_manual=False,
-            zone2_enabled=status.zone2_enabled,
-            zone2_mode=status.zone2_mode,
-            zone2_enable_manual=(
-                status.zone2_enable_manual or status.zone2_enable_ext_manual
-            ),
-        )
-
-    target_enabled = current.zone2_enabled
-    return replace(
-        current,
-        zone2_enabled=(
-            0 if target_enabled == 0 else 2
-        ) if status.zone2_state in (2, 5, 9, 17) else target_enabled,
-        zone2_enable_manual=False,
-        zone1_enabled=status.zone1_enabled,
-        zone1_mode=status.zone1_mode,
-        zone1_enable_manual=(
-            status.zone1_enable_manual or status.zone1_enable_ext_manual
-        ),
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class FF84Clock:
     """Controller clock read from FF84."""
