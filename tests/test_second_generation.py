@@ -13,7 +13,6 @@ from hunter_btt.protocol.second_generation import (
     FF83Config,
     build_ff83,
     build_ff84,
-    build_zone_stop_ff83,
     merge_android_ff83,
     parse_ff82,
     parse_ff83,
