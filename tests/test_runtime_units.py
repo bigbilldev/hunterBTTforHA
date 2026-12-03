@@ -58,6 +58,7 @@ class RuntimeUnitTests(unittest.TestCase):
 
     def test_number_entity_exposes_manual_runtime_in_minutes(self):
         entity = SimpleNamespace(
+            _zone=1,
             coordinator=SimpleNamespace(zone_runtime=lambda zone: 1200),
         )
         self.assertEqual(HunterRuntimeNumber.native_value.fget(entity), 20)
