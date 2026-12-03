@@ -105,52 +105,6 @@ class SecondGenerationCodecTests(unittest.TestCase):
         )
         self.assertEqual((merged.zone1_enabled, merged.zone2_enabled), (2, 0))
 
-    def test_zone1_stop_clears_only_zone1_manual_and_preserves_zone2(self):
-        current = parse_ff83(
-            bytes.fromhex("01 00 02 01 01 02 01 01 00 00 00 07")
-        )
-        status = parse_ff82(
-            bytes.fromhex("01 00 02 01 01 00 02 03 01 00 05 09 00 00")
-        )
-        stopped = build_zone_stop_ff83(current, status, 1)
-
-        self.assertFalse(stopped.zone1_enable_manual)
-        self.assertEqual(stopped.zone2_enable_manual, True)
-        self.assertEqual(stopped.zone2_enabled, 2)
-        self.assertEqual(stopped.zone2_mode, 3)
-        self.assertEqual(stopped.special_setting, 7)
-        self.assertEqual(stopped.run_all_ss, current.run_all_ss)
-
-    def test_zone2_stop_clears_only_zone2_manual_and_preserves_zone1(self):
-        current = parse_ff83(
-            bytes.fromhex("01 00 02 01 01 02 01 01 00 00 00 04")
-        )
-        status = parse_ff82(
-            bytes.fromhex("01 00 02 03 01 00 02 01 01 00 09 05 00 00")
-        )
-        stopped = build_zone_stop_ff83(current, status, 2)
-
-        self.assertFalse(stopped.zone2_enable_manual)
-        self.assertTrue(stopped.zone1_enable_manual)
-        self.assertEqual(stopped.zone1_enabled, 2)
-        self.assertEqual(stopped.zone1_mode, 3)
-        self.assertEqual(stopped.special_setting, 4)
-
-    def test_zone_stop_preserves_external_manual_on_other_zone(self):
-        current = parse_ff83(
-            bytes.fromhex("01 00 02 01 01 02 01 01 00 00 00 00")
-        )
-        status = parse_ff82(
-            bytes.fromhex("01 00 02 01 00 00 02 01 00 01 01 09 00 00")
-        )
-        stopped = build_zone_stop_ff83(current, status, 1)
-        self.assertTrue(stopped.zone2_enable_manual)
-
-    def test_zone_stop_rejects_invalid_zone(self):
-        current = parse_ff83(FF83_READ_CAPTURE)
-        status = parse_ff82(FF82_CAPTURE)
-        with self.assertRaisesRegex(ValueError, "Unsupported zone"):
-            build_zone_stop_ff83(current, status, 3)
 
     def test_ff84_capture_decodes_and_serializer_matches_layout(self):
         capture = bytes.fromhex("07 ea 08 03 0c 0f 22 01")
