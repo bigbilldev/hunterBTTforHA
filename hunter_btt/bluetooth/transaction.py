@@ -44,6 +44,7 @@ MAX_RETRIES = 2
 # Captured manual ARM and STOP writes from
 # protocol/second/Some interesting results from sniff.txt.
 START_ARM_PACKET = bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00")
+START_ARM_ZONE2_PACKET = bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")
 STOP_PACKET = bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00")
 
 # Captured FF86 duration-write structure. The runtime occupies zmHour,
@@ -163,17 +164,20 @@ def build_zone_duration_packet(runtime_seconds: int) -> bytes:
 
 
 def build_start_arm_packet(zone: int, runtime_seconds: int) -> bytes:
-    """Return the captured FF83 ARM payload after validating the request.
+    """Build the FF83 ARM payload with only the requested zone manually enabled.
 
-    The duration is sent separately to the zone's FF86/FF8B characteristic.
-    The captured FF83 ARM packet is identical for either zone.
+    The duration is sent separately to FF86 (zone 1) or FF8B (zone 2).
+    FF83 byte 4 is Zone 1's manual-enable flag and byte 7 is Zone 2's.
     """
     if zone not in (1, 2):
         raise TransactionError(f"Unsupported zone {zone}.")
     # Validate duration here as well, so callers cannot build an ARM command
     # for an invalid runtime without also building the duration packet.
     build_zone_duration_packet(runtime_seconds)
-    return START_ARM_PACKET
+    packet = bytearray(START_ARM_PACKET)
+    packet[4] = 1 if zone == 1 else 0
+    packet[7] = 1 if zone == 2 else 0
+    return bytes(packet)
 
 
 def build_stop_packet() -> bytes:
@@ -333,7 +337,7 @@ class HunterTransactionEngine:
                 "STOP"
                 if command_payload == STOP_PACKET
                 else "START_ARM"
-                if command_payload == START_ARM_PACKET
+                if command_payload in (START_ARM_PACKET, START_ARM_ZONE2_PACKET)
                 else "OTHER"
             )
 
