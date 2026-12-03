@@ -53,6 +53,7 @@ from .connection import HunterConnection
 from .transaction import (
     HunterTransactionEngine,
     TransactionError,
+    TransactionPreempted,
     TransactionTimeout,
     TransactionWriteNotPermitted,
 )
@@ -645,7 +646,16 @@ class HunterBLEManager:
             raise HunterManagerError("Runtime must be greater than zero.")
         if zone < 1 or zone > self._capabilities.zone_count:
             raise HunterManagerError(f"Zone {zone} is not supported.")
-        await self.transaction.start_zone(zone, runtime)
+        try:
+            await self.transaction.start_zone(zone, runtime)
+        except TransactionPreempted:
+            # An explicit STOP took priority while START was waiting for
+            # controller confirmation. Do not publish a successful START.
+            _LOGGER.debug(
+                "Hunter Zone %s START confirmation preempted by STOP",
+                zone,
+            )
+            return
         self.state["running"] = True
         self.state["active_zone"] = zone
         # Preserve an FF8A confirmation received while the existing start
