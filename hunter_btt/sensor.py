@@ -98,6 +98,13 @@ SENSORS = (
         zone=1,
     ),
     HunterSensorDescription(
+        key="runtime",
+        name="Zone 2 Manual Runtime",
+        value_key="runtime",
+        icon="mdi:timer-outline",
+        zone=2,
+    ),
+    HunterSensorDescription(
         key="zone1_valve_state",
         name="Zone 1 Valve State",
         value_key="zone1_valve_state",
