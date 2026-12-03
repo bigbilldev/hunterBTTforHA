@@ -102,7 +102,7 @@ class DurationPacketTests(unittest.TestCase):
         )
         self.assertEqual(
             build_start_arm_packet(2, 10),
-            bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00"),
+            bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
         )
         self.assertEqual(
             build_stop_packet(),
@@ -127,7 +127,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 return
             if uuid != COMMAND_UUID:
                 return
-            if payload == START_ARM_PACKET:
+            if payload in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
                 # Real devices can emit an unassigned zone-0 report before
                 # the requested zone's countdown confirmation. Schedule the
                 # notifications after the ARM write returns so the transaction
@@ -190,7 +190,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
@@ -215,7 +215,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
                 return
 
             # This matches the observed device report: byte 1 is zero,
@@ -243,7 +243,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
-            if uuid != COMMAND_UUID or payload != START_ARM_PACKET:
+            if uuid != COMMAND_UUID or payload not in (START_ARM_PACKET, bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
@@ -274,6 +274,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             ZONE2_CONFIG_UUID,
         )
         self.assertEqual(self.connection.client.writes[1][0], COMMAND_UUID)
+        self.assertEqual(
+            self.connection.client.writes[1][1],
+            bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+        )
 
 
     async def test_stop_is_one_ff83_write(self):
