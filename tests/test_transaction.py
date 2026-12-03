@@ -31,6 +31,12 @@ class FakeClient:
         self.writes = []
         self.write_error = write_error
         self.on_write = None
+        self.read_values = {}
+        self.reads = []
+
+    async def read(self, uuid):
+        self.reads.append(uuid)
+        return self.read_values[uuid]
 
     def characteristic_handle(self, uuid):
         return 31 if uuid == ZONE1_CONFIG_UUID else 25
@@ -274,6 +280,80 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             ZONE2_CONFIG_UUID,
         )
         self.assertEqual(self.connection.client.writes[1][0], COMMAND_UUID)
+
+    async def test_zone1_stop_preserves_zone2_and_accepts_zone2_still_running(self):
+        self.connection.client.read_values = {
+            NOTIFY_UUID: bytes.fromhex(
+                "01 00 02 01 01 00 02 03 01 00 05 09 00 00"
+            ),
+            COMMAND_UUID: bytes.fromhex(
+                "01 00 02 01 01 02 01 01 00 00 00 00"
+            ),
+        }
+
+        async def emit_zone_stop(uuid, payload):
+            if uuid == COMMAND_UUID and payload != STOP_PACKET:
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex(
+                        "01 00 02 01 00 00 02 03 01 00 01 09 00 00"
+                    ),
+                )
+
+        self.connection.client.on_write = emit_zone_stop
+        status = await self.engine.stop_zone(1)
+
+        self.assertEqual(
+            self.connection.client.reads,
+            [NOTIFY_UUID, COMMAND_UUID],
+        )
+        self.assertEqual(
+            self.connection.client.writes,
+            [
+                (
+                    COMMAND_UUID,
+                    bytes.fromhex(
+                        "01 00 02 01 00 02 03 01 00 00 00 00"
+                    ),
+                    True,
+                )
+            ],
+        )
+        self.assertEqual(status.zone1_state, 0x01)
+        self.assertEqual(status.zone2_state, 0x09)
+
+    async def test_zone2_stop_preserves_zone1_still_running(self):
+        self.connection.client.read_values = {
+            NOTIFY_UUID: bytes.fromhex(
+                "01 00 02 03 01 00 02 01 01 00 09 05 00 00"
+            ),
+            COMMAND_UUID: bytes.fromhex(
+                "01 00 02 03 01 02 01 01 00 00 00 00"
+            ),
+        }
+
+        async def emit_zone_stop(uuid, payload):
+            if uuid == COMMAND_UUID and payload != STOP_PACKET:
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex(
+                        "01 00 02 03 01 00 02 01 00 00 09 01 00 00"
+                    ),
+                )
+
+        self.connection.client.on_write = emit_zone_stop
+        status = await self.engine.stop_zone(2)
+
+        self.assertEqual(
+            self.connection.client.writes[0],
+            (
+                COMMAND_UUID,
+                bytes.fromhex("01 00 02 03 01 02 01 00 00 00 00 00"),
+                True,
+            ),
+        )
+        self.assertEqual(status.zone1_state, 0x09)
+        self.assertEqual(status.zone2_state, 0x01)
 
     async def test_stop_is_one_ff83_write(self):
         await self.engine.stop()
