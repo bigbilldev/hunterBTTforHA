@@ -44,6 +44,7 @@ MAX_RETRIES = 2
 # Captured manual ARM and STOP writes from
 # protocol/second/Some interesting results from sniff.txt.
 START_ARM_PACKET = bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00")
+START_ARM_ZONE2_PACKET = bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")
 STOP_PACKET = bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00")
 
 # Captured FF86 duration-write structure. The runtime occupies zmHour,
@@ -336,7 +337,7 @@ class HunterTransactionEngine:
                 "STOP"
                 if command_payload == STOP_PACKET
                 else "START_ARM"
-                if command_payload == START_ARM_PACKET
+                if command_payload in (START_ARM_PACKET, START_ARM_ZONE2_PACKET)
                 else "OTHER"
             )
 
