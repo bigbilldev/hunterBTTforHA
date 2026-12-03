@@ -657,17 +657,6 @@ class HunterBLEManager:
         self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
         await self._notify_state_changed()
 
-    async def stop_zone(self, zone: int) -> None:
-        """Stop one supported zone without issuing the global STOP packet."""
-        await self.ensure_connected()
-        readiness_issue = self.command_readiness_issue()
-        if readiness_issue:
-            raise HunterManagerError(readiness_issue)
-        if zone < 1 or zone > self._capabilities.zone_count:
-            raise HunterManagerError(f"Zone {zone} is not supported.")
-        status = await self.transaction.stop_zone(zone)
-        self._apply_ff82_status(status)
-        await self._notify_state_changed()
 
     async def stop(self) -> None:
         await self.ensure_connected()
