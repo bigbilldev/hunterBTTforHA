@@ -300,7 +300,9 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                     bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
                 )
 
-        self.connection.client.on_write = suppress_start_confirmation_and_confirm_stop
+        self.connection.client.on_write = (
+            suppress_start_confirmation_and_confirm_stop
+        )
         start_task = asyncio.create_task(self.engine.start_zone(2, 10))
 
         # Wait until ARM has been written and START is waiting for FF8A.
