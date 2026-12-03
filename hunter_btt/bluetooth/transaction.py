@@ -73,6 +73,10 @@ class TransactionTimeout(TransactionError):
     """A Hunter BLE transaction timed out."""
 
 
+class TransactionPreempted(TransactionError):
+    """A pending START confirmation was preempted by an explicit STOP."""
+
+
 class NotificationWaiter:
     """One-shot waiter for a notification newer than a captured sequence."""
 
@@ -191,6 +195,9 @@ class HunterTransactionEngine:
     def __init__(self, connection) -> None:
         self._connection = connection
         self._lock = asyncio.Lock()
+        # STOP is safety-priority: it signals a START that is holding the
+        # transaction lock while waiting for FF8A/FF82 confirmation.
+        self._stop_requested = asyncio.Event()
         self._ack_event = asyncio.Event()
         self._last_ack: bytes | None = None
         self._notifications: dict[str, bytes] = {}
@@ -410,6 +417,35 @@ class HunterTransactionEngine:
             payload_length=len(payload),
         )
 
+    async def _wait_for_start_notification(
+        self,
+        waiter: NotificationWaiter,
+        *,
+        timeout: float,
+    ) -> bytes:
+        """Wait for a start confirmation, but let STOP preempt immediately."""
+        if self._stop_requested.is_set():
+            raise TransactionPreempted("START confirmation preempted by STOP.")
+        notification_task = asyncio.create_task(waiter.wait(timeout=timeout))
+        stop_task = asyncio.create_task(self._stop_requested.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (notification_task, stop_task),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if stop_task in done and self._stop_requested.is_set():
+                raise TransactionPreempted("START confirmation preempted by STOP.")
+            return await notification_task
+        finally:
+            for task in (notification_task, stop_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                notification_task,
+                stop_task,
+                return_exceptions=True,
+            )
+
     async def start_zone(self, zone: int, runtime_seconds: int) -> None:
         """Start one zone using its duration characteristic, then FF83 ARM."""
         if self._generation is not HunterGeneration.SECOND:
@@ -427,6 +463,8 @@ class HunterTransactionEngine:
             # Preserve the captured write order. Register both confirmation
             # waiters immediately before ARM so no pre-command cache can pass.
             await self.write(config_uuid, duration_payload, response=True)
+            if self._stop_requested.is_set():
+                raise TransactionPreempted("START preempted before FF83 ARM by STOP.")
             ff82_waiter = self.register_notification_waiter(NOTIFY_UUID)
             ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
             try:
@@ -440,7 +478,10 @@ class HunterTransactionEngine:
                         raise TransactionTimeout(
                             "Timed out waiting for a zone-specific FF8A start confirmation."
                         )
-                    countdown_payload = await ff8a_waiter.wait(timeout=remaining_wait)
+                    countdown_payload = await self._wait_for_start_notification(
+                        ff8a_waiter,
+                        timeout=remaining_wait,
+                    )
                     countdown = decode_countdown(countdown_payload)
                     # FF8A may report zone 0 while the controller is
                     # transitioning into a manually started zone. Treat that
@@ -467,7 +508,10 @@ class HunterTransactionEngine:
                             f"requested={runtime_seconds}s."
                         )
                     break
-                status_payload = await ff82_waiter.wait(timeout=8.0)
+                status_payload = await self._wait_for_start_notification(
+                    ff82_waiter,
+                    timeout=8.0,
+                )
                 status = parse_ff82(status_payload)
                 zone_state = status.zone1_state if zone == 1 else status.zone2_state
                 if zone_state not in FF82_ZONE_ACTIVE_STATES:
@@ -487,7 +531,14 @@ class HunterTransactionEngine:
             )
 
         payload = build_stop_packet()
+        # Signal before acquiring the shared lock. If START is currently
+        # awaiting FF8A/FF82, its confirmation wait exits and releases the
+        # lock so STOP can write FF83 without waiting for the START timeout.
+        self._stop_requested.set()
         async with self.transaction():
+            # This STOP now owns the transaction lock; later START operations
+            # queue behind it and must not inherit this preemption request.
+            self._stop_requested.clear()
             waiter = self.register_notification_waiter(NOTIFY_UUID)
             try:
                 await self.write(FF83_UUID, payload, response=True)

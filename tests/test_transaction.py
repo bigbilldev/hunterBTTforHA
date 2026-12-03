@@ -292,6 +292,49 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_stop_preempts_start_waiting_for_ff8a(self):
+        async def suppress_start_confirmation_and_confirm_stop(uuid, payload):
+            if uuid == COMMAND_UUID and payload == STOP_PACKET:
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+                )
+
+        self.connection.client.on_write = (
+            suppress_start_confirmation_and_confirm_stop
+        )
+        start_task = asyncio.create_task(self.engine.start_zone(2, 10))
+
+        # Wait until ARM has been written and START is waiting for FF8A.
+        for _ in range(100):
+            if any(
+                uuid == COMMAND_UUID and payload == bytes.fromhex(
+                    "01 00 01 01 00 01 01 01 00 00 00 00"
+                )
+                for uuid, payload, _ in self.connection.client.writes
+            ):
+                break
+            await asyncio.sleep(0.001)
+        else:
+            self.fail("START ARM write was not issued")
+
+        await asyncio.wait_for(self.engine.stop(), timeout=0.5)
+        with self.assertRaisesRegex(TransactionError, "preempted by STOP"):
+            await asyncio.wait_for(start_task, timeout=0.5)
+
+        command_writes = [
+            payload
+            for uuid, payload, _ in self.connection.client.writes
+            if uuid == COMMAND_UUID
+        ]
+        self.assertEqual(
+            command_writes,
+            [
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+                STOP_PACKET,
+            ],
+        )
+
     async def test_stop_is_one_ff83_write(self):
         await self.engine.stop()
         self.assertEqual(
