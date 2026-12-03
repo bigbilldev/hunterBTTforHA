@@ -23,18 +23,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
     buttons = [
         HunterButtonDescription(
             key="start",
-            name="Start Watering Zone 1",
+            name="Start Watering Zone 1" if coordinator.zone_count > 1 else "Start Watering",
             command="start",
             zone=1,
         ),
         HunterButtonDescription(
             key="stop",
-            name=(
-                "Stop Watering Zone 1"
-                if coordinator.zone_count > 1
-                else "Stop Watering"
-            ),
-            command="stop_zone" if coordinator.zone_count > 1 else "stop",
+            name="Stop Watering",
+            command="stop",
         ),
         HunterButtonDescription(
             key="refresh",
@@ -44,20 +40,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
     ]
 
     if coordinator.zone_count > 1:
-        buttons.extend(
-            (
-                HunterButtonDescription(
-                    key="start_zone2",
-                    name="Start Watering Zone 2",
-                    command="start",
-                    zone=2,
-                ),
-                HunterButtonDescription(
-                    key="stop_zone2",
-                    name="Stop Watering Zone 2",
-                    command="stop_zone",
-                    zone=2,
-                ),
+        buttons.append(
+            HunterButtonDescription(
+                key="start_zone2",
+                name="Start Watering Zone 2",
+                command="start",
+                zone=2,
             )
         )
 
@@ -79,10 +67,6 @@ class HunterButton(HunterEntity, ButtonEntity):
             if runtime <= 0:
                 runtime = 60
             await self.coordinator.async_start_zone(zone, runtime)
-
-        elif command == "stop_zone":
-            zone = self.entity_description.zone or 1
-            await self.coordinator.async_stop_zone(zone)
 
         elif command == "stop":
             await self.coordinator.async_stop()
