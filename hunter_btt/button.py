@@ -23,7 +23,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     buttons = [
         HunterButtonDescription(
             key="start",
-            name="Start Watering Zone 1" if coordinator.zone_count > 1 else "Start Watering",
+            name=(
+                "Start Watering Zone 1"
+                if coordinator.zone_count > 1
+                else "Start Watering"
+            ),
             command="start",
             zone=1,
         ),
