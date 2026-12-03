@@ -51,7 +51,7 @@ class HunterRuntimeNumber(HunterEntity, NumberEntity):
     _attr_native_step = 1
     _attr_native_unit_of_measurement = "min"
 
-    def __init__(self, coordinator, zone: int):
+    def __init__(self, coordinator, zone: int = 1):
         if zone not in (1, 2):
             raise ValueError(f"Unsupported Hunter zone: {zone}")
         self._zone = zone
@@ -82,7 +82,7 @@ class HunterRuntimeNumber(HunterEntity, NumberEntity):
     @property
     def native_value(self):
         """Return this zone's configured manual runtime in minutes."""
-        return self.coordinator.zone_runtime(self._zone) / 60
+        return self.coordinator.zone_runtime(getattr(self, "_zone", 1)) / 60
 
     async def async_set_native_value(self, value):
         """Set this zone's configured manual runtime."""
