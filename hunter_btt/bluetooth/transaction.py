@@ -5,8 +5,7 @@ Second-generation manual control follows the captured Android BLE sequence:
 2. Await the GATT write response.
 3. Write the captured 12-byte ARM command to FF83 and await its response.
 
-Global STOP remains one FF83 write using the captured global STOP command.
-Zone-specific STOP reads fresh FF82/FF83 state and writes a merged FF83 command.
+STOP is one FF83 write using the captured global STOP command.
 
 Second-generation connection initialization is performed by the BLE manager.
 It reads the current six-byte client ID from FFA5 and builds the FF81 payload
@@ -27,10 +26,7 @@ from ..protocol.generation import HunterGeneration
 from ..protocol.notifications import decode_countdown
 from ..protocol.second_generation import (
     FF82_ZONE_ACTIVE_STATES,
-    build_ff83,
-    build_zone_stop_ff83,
     parse_ff82,
-    parse_ff83,
 )
 from ..protocol.uuids import (
     COMMAND_UUID,
@@ -478,39 +474,6 @@ class HunterTransactionEngine:
                 ff82_waiter.close()
                 ff8a_waiter.close()
 
-    async def stop_zone(self, zone: int):
-        """Stop one zone using fresh FF82/FF83 state and confirm that zone."""
-        if self._generation is not HunterGeneration.SECOND:
-            raise TransactionError(
-                "Zone-specific STOP requires the second-generation protocol."
-            )
-        if zone not in (1, 2):
-            raise TransactionError(f"Unsupported zone {zone}.")
-
-        async with self.transaction():
-            # Match Android's read/merge/write approach. Do not reuse the
-            # startup merge helper: its manual-flag rules are different.
-            status = parse_ff82(await self.read(NOTIFY_UUID))
-            current = parse_ff83(await self.read(FF83_UUID))
-            payload = build_ff83(build_zone_stop_ff83(current, status, zone))
-            waiters = [self.register_notification_waiter(NOTIFY_UUID)]
-            try:
-                await self.write(FF83_UUID, payload, response=True)
-                for _ in range(4):
-                    status = parse_ff82(await waiters[-1].wait(timeout=5.0))
-                    target_state = (
-                        status.zone1_state if zone == 1 else status.zone2_state
-                    )
-                    if target_state == 0x01:
-                        return status
-                    waiters.append(self.register_notification_waiter(NOTIFY_UUID))
-                raise TransactionTimeout(
-                    f"Zone {zone} STOP write completed but FF82 did not confirm "
-                    "that zone stopped."
-                )
-            finally:
-                for waiter in waiters:
-                    waiter.close()
 
     async def stop(self) -> None:
         """Write STOP once and require a fresh FF82 stopped-state confirmation."""
