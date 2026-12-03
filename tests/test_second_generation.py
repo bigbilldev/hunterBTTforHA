@@ -105,6 +105,7 @@ class SecondGenerationCodecTests(unittest.TestCase):
         )
         self.assertEqual((merged.zone1_enabled, merged.zone2_enabled), (2, 0))
 
+
     def test_ff84_capture_decodes_and_serializer_matches_layout(self):
         capture = bytes.fromhex("07 ea 08 03 0c 0f 22 01")
         clock = parse_ff84(capture)

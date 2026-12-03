@@ -275,6 +275,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.connection.client.writes[1][0], COMMAND_UUID)
 
+
     async def test_stop_is_one_ff83_write(self):
         await self.engine.stop()
         self.assertEqual(

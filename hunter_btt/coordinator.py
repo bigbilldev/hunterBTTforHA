@@ -149,6 +149,7 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
         self.data = self._manager.state
         self.async_set_updated_data(self.data)
 
+
     async def async_stop(self) -> None:
         await self._manager.stop()
         self.data = self._manager.state

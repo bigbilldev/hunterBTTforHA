@@ -657,6 +657,7 @@ class HunterBLEManager:
         self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
         await self._notify_state_changed()
 
+
     async def stop(self) -> None:
         await self.ensure_connected()
         readiness_issue = self.command_readiness_issue()

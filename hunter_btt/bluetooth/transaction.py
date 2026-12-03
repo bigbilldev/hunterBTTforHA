@@ -5,8 +5,7 @@ Second-generation manual control follows the captured Android BLE sequence:
 2. Await the GATT write response.
 3. Write the captured 12-byte ARM command to FF83 and await its response.
 
-STOP is one FF83 write using the captured STOP command. No FF83 read is
-performed before either operation.
+STOP is one FF83 write using the captured global STOP command.
 
 Second-generation connection initialization is performed by the BLE manager.
 It reads the current six-byte client ID from FFA5 and builds the FF81 payload
@@ -25,7 +24,10 @@ from bleak.exc import BleakError
 
 from ..protocol.generation import HunterGeneration
 from ..protocol.notifications import decode_countdown
-from ..protocol.second_generation import FF82_ZONE_ACTIVE_STATES, parse_ff82
+from ..protocol.second_generation import (
+    FF82_ZONE_ACTIVE_STATES,
+    parse_ff82,
+)
 from ..protocol.uuids import (
     COMMAND_UUID,
     COUNTDOWN_UUID,
@@ -471,6 +473,7 @@ class HunterTransactionEngine:
             finally:
                 ff82_waiter.close()
                 ff8a_waiter.close()
+
 
     async def stop(self) -> None:
         """Write STOP once and require a fresh FF82 stopped-state confirmation."""
