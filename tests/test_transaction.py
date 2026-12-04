@@ -131,10 +131,8 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 START_ARM_PACKET,
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
             ):
-                # Real devices can emit an unassigned zone-0 report before
-                # the requested zone's countdown confirmation. Schedule the
-                # notifications after the ARM write returns so the transaction
-                # waiter observes them in order.
+                # Emit an empty/non-runtime frame followed by the requested
+                # zone's valid countdown so the transaction exercises filtering.
                 async def emit_countdowns():
                     await asyncio.sleep(0.01)
                     countdown_uuid = ZONE_COUNTDOWN_UUIDS[self.requested_zone]
