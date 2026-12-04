@@ -10,8 +10,8 @@ from hunter_btt.protocol.uuids import COUNTDOWN_UUID, ZONE2_COUNTDOWN_UUID, NOTI
 
 FF82_ZONE1_RUNNING = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ALL_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-FF8A_ZONE1_405_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2D 00 00 00 08")
-FF8F_ZONE2_300_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 08")
+FF8A_ZONE1_405_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 06 2D 00 00 00")
+FF8F_ZONE2_300_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00")
 
 
 class FakeTransaction:
@@ -125,7 +125,7 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         wall.advance(1)
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2C 00 00 00 08"),
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 06 2C 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 404)
         self.assertEqual(manager.state["zone_deadlines"][1], first_deadline)
