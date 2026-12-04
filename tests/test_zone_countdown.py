@@ -81,7 +81,7 @@ class ZoneCountdownTests(unittest.TestCase):
 class NativeCountdownLayoutTests(unittest.TestCase):
     def test_manual_run_uses_offsets_9_to_11_and_characteristic_selects_zone(self):
         payload = bytes.fromhex(
-            "00 00 00 00 00 00 00 00 00 00 09 59 00 00 00 08"
+            "00 00 00 00 00 00 00 00 00 00 09 3B 00 00 00 08"
         )
         zone1 = decode_countdown(payload, zone=1)
         zone2 = decode_countdown(payload, zone=2)
