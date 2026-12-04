@@ -53,6 +53,16 @@ class FF83BuilderTests(unittest.TestCase):
         self.assertEqual(packet[7], 1)
         self.assertEqual(packet[11], 0)
 
+    def test_individual_zone_two_stop_preserves_zone_one(self):
+        packet = build_zone_command_packet(
+            BOTH_RUNNING,
+            2,
+            running=False,
+            other_zone_running=True,
+        )
+        self.assertEqual(packet[4], 1)
+        self.assertEqual(packet[7], 0)
+
     def test_individual_zone_one_stop_preserves_zone_two(self):
         packet = build_zone_command_packet(
             BOTH_RUNNING,
@@ -87,7 +97,7 @@ class IndependentZoneTransactionTests(unittest.IsolatedAsyncioTestCase):
             if uuid == COMMAND_UUID and payload[4] == 1 and payload[7] == 1:
                 countdown = bytearray(16)
                 countdown[0] = 8
-                countdown[11] = 9
+                countdown[12] = 9
                 await self.engine.notification(ZONE_COUNTDOWN_UUIDS[2], bytes(countdown))
                 await self.engine.notification(NOTIFY_UUID, BOTH_RUNNING_STATUS)
 
