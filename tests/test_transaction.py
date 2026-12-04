@@ -196,7 +196,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
             if uuid != COMMAND_UUID or payload not in (
-                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00"),
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
             ):
                 return
@@ -239,7 +239,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
                 return
             if uuid != COMMAND_UUID or payload not in (
-                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00"),
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
             ):
                 return
