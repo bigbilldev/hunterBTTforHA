@@ -30,7 +30,7 @@ from ..protocol.second_generation import (
 )
 from ..protocol.uuids import (
     COMMAND_UUID,
-    COUNTDOWN_UUID,
+    ZONE_COUNTDOWN_UUIDS,
     NOTIFY_UUID,
     ZONE_CONFIG_UUID,
 )
@@ -365,7 +365,7 @@ class HunterTransactionEngine:
                 _LOGGER.info(
                     "Hunter FF83 write begin at=%s write_id=%d attempt=%d/%d "
                     "command=%s handle=%s response=%s payload=%s "
-                    "ff82_sequence=%d ff8a_sequence=%d",
+                    "ff82_sequence=%d ff8a_sequence=%d ff8f_sequence=%d",
                     started_at.isoformat(timespec="milliseconds"),
                     write_id,
                     attempt,
@@ -375,7 +375,8 @@ class HunterTransactionEngine:
                     response,
                     bytes(payload).hex(" "),
                     self._notification_sequence.get(NOTIFY_UUID, 0),
-                    self._notification_sequence.get(COUNTDOWN_UUID, 0),
+                    self._notification_sequence.get("0000ff8a-0000-1000-8000-00805f9b34fb", 0),
+                    self._notification_sequence.get("0000ff8f-0000-1000-8000-00805f9b34fb", 0),
                 )
             try:
                 await self._connection.client.write(
@@ -458,6 +459,7 @@ class HunterTransactionEngine:
         duration_payload = build_zone_duration_packet(runtime_seconds)
         arm_payload = build_start_arm_packet(zone, runtime_seconds)
         config_uuid = ZONE_CONFIG_UUID[zone]
+        countdown_uuid = ZONE_COUNTDOWN_UUIDS[zone]
 
         async with self.transaction():
             # Preserve the captured write order. Register both confirmation
@@ -466,7 +468,7 @@ class HunterTransactionEngine:
             if self._stop_requested.is_set():
                 raise TransactionPreempted("START preempted before FF83 ARM by STOP.")
             ff82_waiter = self.register_notification_waiter(NOTIFY_UUID)
-            ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
+            countdown_waiter = self.register_notification_waiter(countdown_uuid)
             try:
                 await self.write(FF83_UUID, arm_payload, response=True)
                 # Zone 0 is a valid unassigned transition report, not
@@ -476,37 +478,26 @@ class HunterTransactionEngine:
                     remaining_wait = confirmation_deadline - asyncio.get_running_loop().time()
                     if remaining_wait <= 0:
                         raise TransactionTimeout(
-                            "Timed out waiting for a zone-specific FF8A start confirmation."
+                            f"Timed out waiting for a fresh Zone {zone} "
+                            f"countdown notification from {countdown_uuid}."
                         )
                     countdown_payload = await self._wait_for_start_notification(
-                        ff8a_waiter,
+                        countdown_waiter,
                         timeout=remaining_wait,
                     )
-                    countdown = decode_countdown(countdown_payload)
-                    # FF8A may report zone 0 while the controller is
-                    # transitioning into a manually started zone. Treat that
-                    # report as countdown evidence only; FF82 below remains
-                    # authoritative for confirming the requested active zone.
+                    countdown = decode_countdown(countdown_payload, zone=zone)
                     in_runtime_window = (
                         max(0, runtime_seconds - 3)
                         <= countdown.remaining_seconds
                         <= runtime_seconds
                     )
-                    if countdown.zone == 0 and not in_runtime_window:
-                        # Zone 0 is only useful when it carries the expected
-                        # countdown. Ignore empty/transition reports and keep
-                        # waiting for a qualifying FF8A notification.
-                        ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
-                        continue
-                    if countdown.zone != zone and countdown.zone != 0:
-                        ff8a_waiter = self.register_notification_waiter(COUNTDOWN_UUID)
-                        continue
                     if not in_runtime_window:
-                        raise TransactionError(
-                            "FF8A start confirmation was outside the expected "
-                            f"runtime window: received={countdown.remaining_seconds}s "
-                            f"requested={runtime_seconds}s."
+                        # Ignore an initial transition/idle frame and wait
+                        # for the next fresh frame on this zone's own stream.
+                        countdown_waiter = self.register_notification_waiter(
+                            countdown_uuid
                         )
+                        continue
                     break
                 status_payload = await self._wait_for_start_notification(
                     ff82_waiter,
@@ -520,7 +511,7 @@ class HunterTransactionEngine:
                     )
             finally:
                 ff82_waiter.close()
-                ff8a_waiter.close()
+                countdown_waiter.close()
 
 
     async def stop(self) -> None:
