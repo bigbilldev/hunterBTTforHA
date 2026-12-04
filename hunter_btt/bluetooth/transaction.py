@@ -375,8 +375,8 @@ class HunterTransactionEngine:
                     response,
                     bytes(payload).hex(" "),
                     self._notification_sequence.get(NOTIFY_UUID, 0),
-                    self._notification_sequence.get("0000ff8a-0000-1000-8000-00805f9b34fb", 0),
-                    self._notification_sequence.get("0000ff8f-0000-1000-8000-00805f9b34fb", 0),
+                    self._notification_sequence.get(ZONE_COUNTDOWN_UUIDS[1], 0),
+                    self._notification_sequence.get(ZONE_COUNTDOWN_UUIDS[2], 0),
                 )
             try:
                 await self._connection.client.write(
