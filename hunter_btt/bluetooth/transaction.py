@@ -49,13 +49,6 @@ FF83_UUID = COMMAND_UUID
 MAX_RUNTIME = 3600
 MAX_RETRIES = 2
 
-# Historical captured packets retained for diagnostics/backwards compatibility.
-# Manual control now builds complete FF83 state records from the current config;
-# STOP_PACKET is not used for either individual or global stop operations.
-START_ARM_PACKET = bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00")
-START_ARM_ZONE2_PACKET = bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")
-STOP_PACKET = bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00")
-
 # Captured FF86 duration-write structure. The runtime occupies zmHour,
 # zmMinute and zmSecond (bytes 11..13) in Second_86_Protocol.a().
 # The capture confirms this 0x7f ztmDays variant for a 10-minute run. It also
