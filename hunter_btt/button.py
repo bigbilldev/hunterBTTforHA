@@ -18,23 +18,14 @@ class HunterButtonDescription(ButtonEntityDescription):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Set up Hunter BTT buttons."""
+    """Set up Hunter BTT buttons for the detected controller capability."""
     coordinator = entry.runtime_data
     buttons = [
         HunterButtonDescription(
             key="start",
-            name=(
-                "Start Watering Zone 1"
-                if coordinator.zone_count > 1
-                else "Start Watering"
-            ),
+            name="Start Watering Zone 1",
             command="start",
             zone=1,
-        ),
-        HunterButtonDescription(
-            key="stop",
-            name="Stop All Watering",
-            command="stop",
         ),
         HunterButtonDescription(
             key="stop_zone1",
@@ -52,6 +43,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     if coordinator.zone_count > 1:
         buttons.extend(
             (
+                HunterButtonDescription(
+                    key="stop",
+                    name="Stop All Watering",
+                    command="stop",
+                ),
                 HunterButtonDescription(
                     key="start_zone2",
                     name="Start Watering Zone 2",

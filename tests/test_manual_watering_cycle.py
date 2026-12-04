@@ -6,7 +6,7 @@ see docs/manual-watering-test.md for the opt-in physical-controller procedure.
 
 import unittest
 
-from hunter_btt.bluetooth.transaction import HunterTransactionEngine, START_ARM_PACKET
+from hunter_btt.bluetooth.transaction import HunterTransactionEngine
 from hunter_btt.protocol.generation import HunterGeneration
 from hunter_btt.protocol.notifications import decode_countdown
 from hunter_btt.protocol.second_generation import parse_ff82, parse_ff83
@@ -56,7 +56,7 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async def emit_controller_confirmation(uuid, payload):
-            if uuid == COMMAND_UUID and payload == START_ARM_PACKET:
+            if uuid == COMMAND_UUID and payload == bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00"):
                 await engine.notification(COUNTDOWN_UUID, FF8A_TEN_SECONDS)
                 await engine.notification(NOTIFY_UUID, FF82_ZONE1_STARTED)
             elif uuid == COMMAND_UUID and payload[4] == 0 and payload[7] == 0:
