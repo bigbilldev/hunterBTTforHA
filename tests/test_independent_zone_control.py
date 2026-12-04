@@ -109,6 +109,25 @@ class IndependentZoneTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.engine._ff83_config.zone1_enable_manual)
         self.assertTrue(self.engine._ff83_config.zone2_enable_manual)
 
+    async def test_start_zone_one_does_not_clear_zone_two(self):
+        self.engine.set_ff83_config(
+            parse_ff83(bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"))
+        )
+
+        async def notify(uuid, payload):
+            if uuid == COMMAND_UUID and payload[4] == 1 and payload[7] == 1:
+                countdown = bytearray(16)
+                countdown[0] = 8
+                countdown[12] = 9
+                await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
+                await self.engine.notification(NOTIFY_UUID, BOTH_RUNNING_STATUS)
+
+        self.connection.client.on_write = notify
+        await self.engine.start_zone(1, 10, other_zone_running=True)
+        command = self.connection.client.writes[-1][1]
+        self.assertEqual(command[4], 1)
+        self.assertEqual(command[7], 1)
+
     async def test_stop_zone_one_leaves_zone_two_running(self):
         self.engine.set_ff83_config(BOTH_RUNNING)
 
