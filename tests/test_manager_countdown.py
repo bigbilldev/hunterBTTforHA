@@ -5,13 +5,13 @@ import unittest
 from hunter_btt.bluetooth.manager import HunterBLEManager
 from hunter_btt.countdown import ZoneCountdown
 from hunter_btt.models import HunterState
-from hunter_btt.protocol.uuids import COUNTDOWN_UUID, NOTIFY_UUID
+from hunter_btt.protocol.uuids import COUNTDOWN_UUID, ZONE2_COUNTDOWN_UUID, NOTIFY_UUID
 
 
 FF82_ZONE1_RUNNING = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ALL_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-FF8A_ZONE1_405_SECONDS = bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 06 2D 00 00 00")
-FF8A_ZONE2_300_SECONDS = bytes.fromhex("08 02 00 00 00 00 00 00 00 00 00 05 00 00 00 00")
+FF8A_ZONE1_405_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2D 00 00 00 08")
+FF8F_ZONE2_300_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 08")
 
 
 class FakeTransaction:
@@ -40,17 +40,17 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         manager._state_callback = None
         return manager
 
-    async def test_ff8a_updates_only_zone_confirmed_active_by_ff82(self):
+    async def test_ff8a_updates_zone_one_only_when_confirmed_active_by_ff82(self):
         manager = self._manager()
         await manager._handle_notification(NOTIFY_UUID, FF82_ZONE1_RUNNING)
         await manager._handle_notification(COUNTDOWN_UUID, FF8A_ZONE1_405_SECONDS)
         self.assertEqual(manager.state["zone_countdowns"], {1: 405, 2: 0})
         self.assertEqual(manager.state["remaining_seconds"], 405)
 
-    async def test_ff8a_for_other_zone_is_ignored_when_not_active(self):
+    async def test_ff8f_for_zone_two_is_ignored_when_zone_one_is_active(self):
         manager = self._manager()
         await manager._handle_notification(NOTIFY_UUID, FF82_ZONE1_RUNNING)
-        await manager._handle_notification(COUNTDOWN_UUID, FF8A_ZONE2_300_SECONDS)
+        await manager._handle_notification(ZONE2_COUNTDOWN_UUID, FF8F_ZONE2_300_SECONDS)
         self.assertEqual(manager.state["zone_countdowns"], {1: 0, 2: 0})
 
     async def test_ff82_stop_clears_zone_countdowns(self):
@@ -125,7 +125,7 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         wall.advance(1)
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 06 2C 00 00 00"),
+            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2C 00 00 00 08"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 404)
         self.assertEqual(manager.state["zone_deadlines"][1], first_deadline)

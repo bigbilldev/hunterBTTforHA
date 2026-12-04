@@ -21,7 +21,7 @@ from hunter_btt.protocol.uuids import (
     TIME_UUID,
     ZONE1_CONFIG_UUID,
     ZONE2_CONFIG_UUID,
-    COUNTDOWN_UUID,
+    ZONE_COUNTDOWN_UUIDS,
     NOTIFY_UUID,
 )
 
@@ -131,23 +131,23 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 START_ARM_PACKET,
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
             ):
-                # Real devices can emit an unassigned zone-0 report before
-                # the requested zone's countdown confirmation. Schedule the
-                # notifications after the ARM write returns so the transaction
-                # waiter observes them in order.
+                # Emit an empty/non-runtime frame followed by the requested
+                # zone's valid countdown so the transaction exercises filtering.
                 async def emit_countdowns():
                     await asyncio.sleep(0.01)
-                    await self.engine.notification(COUNTDOWN_UUID, bytes(16))
+                    countdown_uuid = ZONE_COUNTDOWN_UUIDS[self.requested_zone]
+                    await self.engine.notification(countdown_uuid, bytes(16))
                     await asyncio.sleep(0.01)
                     remaining = max(1, self.requested_runtime - 1)
-                    remaining_minutes, remaining_seconds = divmod(remaining, 60)
+                    remaining_hours, remainder = divmod(remaining, 3600)
+                    remaining_minutes, remaining_seconds = divmod(remainder, 60)
                     countdown_payload = bytearray(16)
-                    countdown_payload[0] = 0x08
-                    countdown_payload[1] = self.requested_zone
-                    countdown_payload[11] = remaining_minutes
-                    countdown_payload[12] = remaining_seconds
+                    countdown_payload[9] = remaining_hours
+                    countdown_payload[10] = remaining_minutes
+                    countdown_payload[11] = remaining_seconds
+                    countdown_payload[15] = 8  # native manual-run type
                     await self.engine.notification(
-                        COUNTDOWN_UUID,
+                        countdown_uuid,
                         bytes(countdown_payload),
                     )
 
@@ -200,13 +200,12 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
-            minutes, seconds = divmod(remaining, 60)
+            hours, remainder = divmod(remaining, 3600)
+            minutes, seconds = divmod(remainder, 60)
             countdown = bytearray(16)
-            countdown[0] = 0x08
-            countdown[1] = 1
-            countdown[11] = minutes
-            countdown[12] = seconds
-            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
+            countdown[9:12] = bytes((hours, minutes, seconds))
+            countdown[15] = 8
+            await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
             await self.engine.notification(
                 NOTIFY_UUID,
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 09 01 80 00"),
@@ -215,39 +214,24 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.connection.client.on_write = emit_ff82_09
         await self.engine.start_zone(1, 35)
 
-    async def test_zone_zero_ff8a_countdown_is_accepted_with_requested_zone_ff82(self):
-        async def emit_zone_zero_countdown(uuid, payload):
-            if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
-                hours, minutes, seconds = payload[11:14]
-                self.requested_runtime = hours * 3600 + minutes * 60 + seconds
-                return
-            if uuid != COMMAND_UUID or payload not in (
-                START_ARM_PACKET,
-                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
-            ):
-                return
+    async def test_zone_two_uses_ff8f_countdown_channel_and_native_manual_fields(self):
+        await self.engine.start_zone(2, 10)
+        countdown_writes = [
+            item for item in self.connection.client.writes
+            if item[0] == ZONE2_CONFIG_UUID
+        ]
+        self.assertEqual(len(countdown_writes), 1)
+        self.assertEqual(
+            self.engine._notification_sequence.get(ZONE_COUNTDOWN_UUIDS[2]),
+            2,
+        )
+        self.assertEqual(
+            self.engine._notification_sequence.get(ZONE_COUNTDOWN_UUIDS[1], 0),
+            0,
+        )
 
-            # This matches the observed device report: byte 1 is zero,
-            # while bytes 11/12 contain a valid countdown near the request.
-            remaining = max(1, self.requested_runtime - 1)
-            minutes, seconds = divmod(remaining, 60)
-            countdown = bytearray(16)
-            countdown[0] = 0x08
-            countdown[1] = 0x00
-            countdown[11] = minutes
-            countdown[12] = seconds
-            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
-            # FF82 must independently confirm the requested zone is active.
-            await self.engine.notification(
-                NOTIFY_UUID,
-                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 09 01 80 00"),
-            )
-
-        self.connection.client.on_write = emit_zone_zero_countdown
-        await self.engine.start_zone(1, 600)
-
-    async def test_zone_zero_ff8a_is_not_enough_without_requested_zone_ff82(self):
-        async def emit_zone_zero_without_active_ff82(uuid, payload):
+    async def test_zone_countdown_is_not_enough_without_ff82_active_state(self):
+        async def emit_countdown_without_active_ff82(uuid, payload):
             if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
                 hours, minutes, seconds = payload[11:14]
                 self.requested_runtime = hours * 3600 + minutes * 60 + seconds
@@ -259,20 +243,19 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                 return
 
             remaining = max(1, self.requested_runtime - 1)
-            minutes, seconds = divmod(remaining, 60)
+            hours, remainder = divmod(remaining, 3600)
+            minutes, seconds = divmod(remainder, 60)
             countdown = bytearray(16)
-            countdown[0] = 0x08
-            countdown[1] = 0x00
-            countdown[11] = minutes
-            countdown[12] = seconds
-            await self.engine.notification(COUNTDOWN_UUID, bytes(countdown))
-            # Fresh FF82 says both zones are stopped; do not accept FF8A alone.
+            countdown[9:12] = bytes((hours, minutes, seconds))
+            countdown[15] = 8
+            await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
+            # Fresh FF82 still reports both zones stopped.
             await self.engine.notification(
                 NOTIFY_UUID,
                 bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
             )
 
-        self.connection.client.on_write = emit_zone_zero_without_active_ff82
+        self.connection.client.on_write = emit_countdown_without_active_ff82
         with self.assertRaisesRegex(
             TransactionError,
             "FF82 did not confirm Zone 1 running",
@@ -292,7 +275,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
-    async def test_stop_preempts_start_waiting_for_ff8a(self):
+    async def test_stop_preempts_start_waiting_for_zone_countdown(self):
         async def suppress_start_confirmation_and_confirm_stop(uuid, payload):
             if uuid == COMMAND_UUID and payload == STOP_PACKET:
                 await self.engine.notification(
@@ -305,7 +288,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         )
         start_task = asyncio.create_task(self.engine.start_zone(2, 10))
 
-        # Wait until ARM has been written and START is waiting for FF8A.
+        # Wait until ARM has been written and START is waiting for Zone 2's FF8F countdown.
         for _ in range(100):
             if any(
                 uuid == COMMAND_UUID and payload == bytes.fromhex(

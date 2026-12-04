@@ -16,8 +16,8 @@ from hunter_btt.protocol.uuids import COMMAND_UUID, COUNTDOWN_UUID, NOTIFY_UUID,
 # Captured Zone 1 state values: 0x05 while open/running, 0x01 when closed/stopped.
 FF82_ZONE1_STARTED = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ZONE1_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-# Confirmed 16-byte FF8A record: byte 1 is zone; byte 12 is seconds.
-FF8A_TEN_SECONDS = bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 0A 00 00 00")
+# Native 16-byte manual-run record: offsets 9..11 are HMS; byte 15 is type 8.
+FF8A_TEN_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 0A 00 00 00 08")
 
 
 class FakeClient:
