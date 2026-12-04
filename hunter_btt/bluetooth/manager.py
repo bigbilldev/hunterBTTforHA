@@ -30,10 +30,9 @@ from ..protocol.uuids import (
     FIRMWARE_REVISION_UUID,
     CLIENT_ID_UUID,
     COMMAND_UUID,
-    COUNTDOWN_UUID,
+    ZONE_COUNTDOWN_UUIDS,
     NOTIFY_UUID,
     PASSCODE_UUID,
-    STATUS_NOTIFY_UUID,
     TIME_UUID,
     SECOND_GEN_INIT_NOTIFICATION_UUIDS,
 )
@@ -192,7 +191,7 @@ class HunterBLEManager:
     def _publish_countdown_snapshot(self) -> bool:
         """Publish countdown snapshots and materially changed wall-clock deadlines.
 
-        FF8A arrives once per second. The local monotonic deadlines keep ticking,
+        FF8A/FF8F provide independent Zone 1/Zone 2 countdown streams. The local monotonic deadlines keep ticking,
         but the HA-facing deadline is only replaced when synchronization moves
         it by at least two seconds (or when a countdown starts/stops).
         """
@@ -303,21 +302,25 @@ class HunterBLEManager:
                 await self._notify_state_changed()
             return
 
-        if key == COUNTDOWN_UUID:
+        if key in ZONE_COUNTDOWN_UUIDS.values():
+            zone = next(
+                zone_number
+                for zone_number, countdown_uuid in ZONE_COUNTDOWN_UUIDS.items()
+                if countdown_uuid == key
+            )
             try:
-                countdown = decode_countdown(value)
+                countdown = decode_countdown(value, zone=zone)
             except ValueError as err:
-                _LOGGER.warning("Ignoring malformed Hunter FF8A countdown: %s", err)
+                _LOGGER.warning(
+                    "Ignoring malformed Hunter Zone %s countdown (%s): %s",
+                    zone,
+                    key,
+                    err,
+                )
                 return
 
-            # Zone 0 is an unassigned transition report. It is valid
-            # telemetry, but cannot synchronize either zone's countdown.
-            if countdown.zone == 0:
-                return
-
-            # FF82, not FF8A, determines whether a valve is running. Apply
-            # the reported time only to the zone FF82 currently marks active.
-            zone = countdown.zone
+            # FF82 remains authoritative for valve state. The characteristic
+            # itself supplies the zone identity: FF8A -> Zone 1, FF8F -> Zone 2.
             zone_state = self.state.get(f"zone{zone}_valve_state")
             current_remaining = self._zone_countdowns[zone].remaining_seconds()
             if (
@@ -335,7 +338,7 @@ class HunterBLEManager:
                     self._zone_countdowns[zone].remaining_seconds()
                 )
                 # Ignore completion resets that increase the remaining time.
-                # Publish only a material deadline correction, never each FF8A tick.
+                # Publish only a material deadline correction, never each tick.
                 if deadline_changed:
                     await self._notify_state_changed()
 
