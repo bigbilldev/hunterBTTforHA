@@ -104,7 +104,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
+            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 13 00 00 00 08"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
 
@@ -112,7 +112,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         # Do not interpret that reset as an increase in remaining time.
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("08 01 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
+            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 14 00 00 00 08"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
         self.assertEqual(notified, [])
@@ -156,7 +156,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         monotonic.advance(5)
         wall.advance(5)
         payload = bytes.fromhex(
-            "08 01 00 00 00 00 00 00 00 00 00 00 0C 00 00 00"
+            "00 00 00 00 00 00 00 00 00 00 00 0C 00 00 00 08"
         )
         await manager._handle_notification(COUNTDOWN_UUID, payload)
 
