@@ -42,11 +42,17 @@ class CountdownDecoderTests(unittest.TestCase):
         self.assertFalse(result.running)
         self.assertEqual(result.remaining_seconds, 0)
 
-    def test_type_32_is_non_runtime(self):
+    def test_type_six_is_non_runtime_stop_reset_record(self):
         payload = bytearray(16)
         payload[0] = 6
         result = decode_countdown(bytes(payload), zone=1)
         self.assertFalse(result.running)
+        self.assertEqual(result.remaining_seconds, 0)
+
+    def test_type_zero_is_valid_idle_record(self):
+        result = decode_countdown(bytes(16), zone=2)
+        self.assertFalse(result.running)
+        self.assertEqual(result.mode_type, 0)
         self.assertEqual(result.remaining_seconds, 0)
 
 
