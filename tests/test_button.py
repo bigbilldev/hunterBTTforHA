@@ -20,7 +20,7 @@ class ButtonSetupTests(unittest.IsolatedAsyncioTestCase):
             )
         return added
 
-    async def test_single_zone_exposes_zone_labeled_start_and_stop_without_stop_all(self):
+    async def test_single_zone_exposes_labeled_controls_without_global_stop(self):
         buttons = await self._descriptions(1)
         self.assertEqual(
             [
