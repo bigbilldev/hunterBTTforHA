@@ -1,21 +1,15 @@
 """
 Notification decoding for the Hunter BTT BLE protocol.
 
-This module handles notifications from:
-
-    FF82 - Command/status notifications
-    FF8A - Countdown characteristic
-    FF8F - Live status notifications
-
-Unlike parser.py, these payloads are asynchronous events rather than
-configuration characteristics.
+The Android 6.1.49 native Second_8A_Protocol and Second_8F_Protocol
+classes parse the same 16-byte structure. The characteristic identifies
+the zone: FF8A is Zone 1 and FF8F is Zone 2. There is no zone byte in
+this payload.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Final
 
 
 class NotificationType(IntEnum):
@@ -32,6 +26,8 @@ class RuntimeNotification:
     running: bool
     zone: int
     remaining_seconds: int
+    mode_type: int
+    raw: bytes
 
 
 @dataclass(slots=True)
@@ -52,155 +48,117 @@ class StatusNotification:
     raw: bytes | None = None
 
 
-#
-# Helpers
-#
+# Android native Second_8A_Protocol.parse() and Second_8F_Protocol.parse()
+# both read these fields from offsets 0..15 in exactly this order.
+_COUNTDOWN_FIELDS = {
+    1: (12, 13, 14),  # timer mode: tmRunHour/Minute/Second
+    2: (0, 1, 2),     # cycling run: cmRunHour/Minute/Second
+    4: (3, 4, 5),     # cycling soak: cmSoakHour/Minute/Second
+    8: (9, 10, 11),   # manual run: mRunHour/Minute/Second
+    16: (6, 7, 8),    # external manual: emHour/Minute/Second
+}
 
-def _decode_remaining(minutes: int, seconds: int) -> int:
-    if seconds > 59:
-        raise ValueError(f"Invalid FF8A seconds field: {seconds}")
 
-    return minutes * 60 + seconds
+def _decode_hms(payload: bytes, offsets: tuple[int, int, int]) -> int:
+    hours, minutes, seconds = (payload[index] for index in offsets)
+    if minutes > 59 or seconds > 59:
+        raise ValueError(
+            "Invalid Hunter countdown HMS fields: "
+            f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+        )
+    return hours * 3600 + minutes * 60 + seconds
 
 
-#
-# FF8A Countdown notifications
-#
-
-def decode_countdown(payload: bytes) -> RuntimeNotification:
+def decode_countdown(payload: bytes, *, zone: int = 1) -> RuntimeNotification:
     """
-    Decode FF8A countdown characteristic.
+    Decode a zone-specific FF8A/FF8F runtime notification.
 
-    Confirmed 16-byte layout:
+    Native layout (both characteristics, 16 bytes):
+      0..2   cmRunHour/Minute/Second
+      3..5   cmSoakHour/Minute/Second
+      6..8   emHour/Minute/Second
+      9..11  mRunHour/Minute/Second
+      12..14 tmRunHour/Minute/Second
+      15     type
 
-        byte1   active zone
-        byte11  minutes remaining
-        byte12  seconds remaining
+    The BLE characteristic determines the zone; byte 1 is cmRunMinute,
+    not a zone identifier.
     """
-
+    if zone not in (1, 2):
+        raise ValueError(f"Invalid Hunter countdown zone: {zone}")
     if len(payload) != 16:
         raise ValueError(
-            f"FF8A countdown payload must be 16 bytes; got {len(payload)}"
+            f"Hunter FF8A/FF8F payload must be exactly 16 bytes; got {len(payload)}"
         )
 
-    zone = payload[1]
-    if zone not in (0, 1, 2):
-        raise ValueError(f"Invalid FF8A active zone: {zone}")
-
-    remaining = _decode_remaining(payload[11], payload[12])
+    mode_type = payload[15]
+    if mode_type == 32:
+        # Android's run-setup handler deliberately ignores type 32.
+        remaining = 0
+    else:
+        offsets = _COUNTDOWN_FIELDS.get(mode_type)
+        if offsets is None:
+            raise ValueError(f"Unknown Hunter countdown type: {mode_type}")
+        remaining = _decode_hms(payload, offsets)
 
     return RuntimeNotification(
-        running=remaining > 0 and zone in (1, 2),
+        running=remaining > 0,
         zone=zone,
         remaining_seconds=remaining,
+        mode_type=mode_type,
+        raw=bytes(payload),
     )
 
 
-#
-# FF82 acknowledgements
-#
-
 def decode_command_notification(payload: bytes) -> CommandNotification:
-    """
-    Decode FF82 acknowledgement.
-
-    Hunter returns a small acknowledgement after writes.
-    """
-
+    """Decode an FF82 command/status notification."""
     if not payload:
         raise ValueError("Empty payload")
 
     success = payload[0] == 0x00
-
     notification = NotificationType.UNKNOWN
-
     if len(payload) > 1:
-        code = payload[1]
-
         notification = {
             0x01: NotificationType.STARTED,
             0x02: NotificationType.STOPPED,
             0x03: NotificationType.PAUSED,
             0x04: NotificationType.FINISHED,
             0x05: NotificationType.ERROR,
-        }.get(code, NotificationType.UNKNOWN)
+        }.get(payload[1], NotificationType.UNKNOWN)
 
-    return CommandNotification(
-        success=success,
-        notification=notification,
-        raw=payload,
-    )
+    return CommandNotification(success, notification, bytes(payload))
 
-
-#
-# FF8F live status
-#
 
 def decode_status_notification(payload: bytes) -> StatusNotification:
     """
-    Decode FF8F status notification.
+    Legacy decoder retained for import compatibility.
 
-    The reverse-engineered protocol shows only a handful of fields.
-    Unknown bytes are preserved in raw.
+    FF8F is not a generic status characteristic on the BTT201: it is
+    Zone 2's Second_8F runtime notification. New code must call
+    decode_countdown(payload, zone=2) for FF8F.
     """
-
     if len(payload) < 8:
-        raise ValueError("Invalid status payload")
-
+        raise ValueError("Invalid legacy status payload")
     flags = payload[0]
-
-    running = bool(flags & 0x01)
-    manual = bool(flags & 0x02)
-    timer = bool(flags & 0x04)
-    cycling = bool(flags & 0x08)
-
-    zone = payload[1]
-
-    battery = None
-
-    if len(payload) > 2:
-        if payload[2] <= 100:
-            battery = payload[2]
-
+    battery = payload[2] if len(payload) > 2 and payload[2] <= 100 else None
     return StatusNotification(
-        zone=zone,
-        running=running,
-        manual=manual,
-        timer_enabled=timer,
-        cycling_enabled=cycling,
+        zone=payload[1],
+        running=bool(flags & 0x01),
+        manual=bool(flags & 0x02),
+        timer_enabled=bool(flags & 0x04),
+        cycling_enabled=bool(flags & 0x08),
         battery_percent=battery,
-        raw=payload,
+        raw=bytes(payload),
     )
 
 
-#
-# Dispatcher
-#
-
-def decode_notification(
-    characteristic_uuid: str,
-    payload: bytes,
-):
-    """
-    Decode any incoming notification.
-
-    Returns one of:
-
-        RuntimeNotification
-        CommandNotification
-        StatusNotification
-        bytes
-    """
-
+def decode_notification(characteristic_uuid: str, payload: bytes):
+    """Decode a notification using its characteristic-specific zone."""
     uuid = characteristic_uuid.lower()
-
     if uuid.endswith("ff8a-0000-1000-8000-00805f9b34fb"):
-        return decode_countdown(payload)
-
+        return decode_countdown(payload, zone=1)
+    if uuid.endswith("ff8f-0000-1000-8000-00805f9b34fb"):
+        return decode_countdown(payload, zone=2)
     if uuid.endswith("ff82-0000-1000-8000-00805f9b34fb"):
         return decode_command_notification(payload)
-
-    if uuid.endswith("ff8f-0000-1000-8000-00805f9b34fb"):
-        return decode_status_notification(payload)
-
     return payload
