@@ -9,15 +9,15 @@ import unittest
 from hunter_btt.bluetooth.transaction import HunterTransactionEngine, START_ARM_PACKET, STOP_PACKET
 from hunter_btt.protocol.generation import HunterGeneration
 from hunter_btt.protocol.notifications import decode_countdown
-from hunter_btt.protocol.second_generation import parse_ff82
+from hunter_btt.protocol.second_generation import parse_ff82, parse_ff83
 from hunter_btt.protocol.uuids import COMMAND_UUID, COUNTDOWN_UUID, NOTIFY_UUID, ZONE1_CONFIG_UUID
 
 
 # Captured Zone 1 state values: 0x05 while open/running, 0x01 when closed/stopped.
 FF82_ZONE1_STARTED = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ZONE1_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-# Native 16-byte manual-run record: offsets 9..11 are HMS; byte 15 is type 8.
-FF8A_TEN_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 0A 00 00 00 08")
+# Native 16-byte manual-run record: byte 0 is type 8; offsets 10..12 are HMS.
+FF8A_TEN_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 0A 00 00 00")
 
 
 class FakeClient:
@@ -51,12 +51,15 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
         connection = FakeConnection()
         engine = HunterTransactionEngine(connection)
         engine.set_generation(HunterGeneration.SECOND)
+        engine.set_ff83_config(
+            parse_ff83(bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"))
+        )
 
         async def emit_controller_confirmation(uuid, payload):
             if uuid == COMMAND_UUID and payload == START_ARM_PACKET:
                 await engine.notification(COUNTDOWN_UUID, FF8A_TEN_SECONDS)
                 await engine.notification(NOTIFY_UUID, FF82_ZONE1_STARTED)
-            elif uuid == COMMAND_UUID and payload == STOP_PACKET:
+            elif uuid == COMMAND_UUID and payload[4] == 0 and payload[7] == 0:
                 await engine.notification(NOTIFY_UUID, FF82_ZONE1_STOPPED)
 
         connection.client.on_write = emit_controller_confirmation
@@ -109,7 +112,7 @@ class ShortWateringCycleTests(unittest.IsolatedAsyncioTestCase):
             [ZONE1_CONFIG_UUID, COMMAND_UUID, COMMAND_UUID],
         )
         self.assertEqual(connection.client.writes[-1][1], bytes.fromhex(
-            "01 00 02 01 00 02 01 00 00 00 00 00"
+            "01 00 01 01 00 01 01 00 00 00 00 00"
         ))
 
 
