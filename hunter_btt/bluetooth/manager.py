@@ -214,6 +214,8 @@ class HunterBLEManager:
             ):
                 published_deadlines[zone] = int(round(candidate))
         self.state["zone_deadlines"] = published_deadlines
+        self.state["zone1_remaining_seconds"] = self.state["zone_countdowns"][1]
+        self.state["zone2_remaining_seconds"] = self.state["zone_countdowns"][2]
         return published_deadlines != previous_deadlines
 
     def _apply_ff82_status(self, status) -> bool:
@@ -239,24 +241,30 @@ class HunterBLEManager:
 
         zone1_running = status.zone1_state in FF82_ZONE_ACTIVE_STATES
         zone2_running = status.zone2_state in FF82_ZONE_ACTIVE_STATES
-        if zone1_running or zone2_running:
-            active_zone = 1 if zone1_running else 2
-            if not self.state.get("running") or self.state.get("active_zone") != active_zone:
-                self.state["running"] = True
-                self.state["active_zone"] = active_zone
-                self.state["remaining_seconds"] = (
-                    self._zone_countdowns[active_zone].remaining_seconds()
-                )
+        for zone, running in ((1, zone1_running), (2, zone2_running)):
+            key = f"zone{zone}_running"
+            if self.state.get(key) != running:
+                self.state[key] = running
                 changed = True
-        elif (
-            status.zone1_state in FF82_ZONE_CLOSED_STATES
-            and status.zone2_state in FF82_ZONE_CLOSED_STATES
-        ):
-            if self.state.get("running") or self.state.get("active_zone") != 0:
-                self.state["running"] = False
-                self.state["active_zone"] = 0
-                self.state["remaining_seconds"] = 0
-                changed = True
+
+        # Legacy aggregate fields remain available, but they no longer imply
+        # that only one valve can be active at a time.
+        aggregate_running = zone1_running or zone2_running
+        legacy_zone = 1 if zone1_running else 2 if zone2_running else 0
+        legacy_remaining = (
+            self._zone_countdowns[legacy_zone].remaining_seconds()
+            if legacy_zone
+            else 0
+        )
+        if self.state.get("running") != aggregate_running:
+            self.state["running"] = aggregate_running
+            changed = True
+        if self.state.get("active_zone") != legacy_zone:
+            self.state["active_zone"] = legacy_zone
+            changed = True
+        if self.state.get("remaining_seconds") != legacy_remaining:
+            self.state["remaining_seconds"] = legacy_remaining
+            changed = True
 
         if changed:
             def state_label(value: int) -> str:
@@ -325,7 +333,6 @@ class HunterBLEManager:
             current_remaining = self._zone_countdowns[zone].remaining_seconds()
             if (
                 zone_state in FF82_ZONE_ACTIVE_STATES
-                and self.state.get("active_zone") == zone
                 and countdown.remaining_seconds > 0
                 and (
                     current_remaining <= 0
@@ -334,9 +341,13 @@ class HunterBLEManager:
             ):
                 self._zone_countdowns[zone].synchronize(countdown.remaining_seconds)
                 deadline_changed = self._publish_countdown_snapshot()
-                self.state["remaining_seconds"] = (
+                self.state[f"zone{zone}_remaining_seconds"] = (
                     self._zone_countdowns[zone].remaining_seconds()
                 )
+                if self.state.get("active_zone") == zone:
+                    self.state["remaining_seconds"] = (
+                        self._zone_countdowns[zone].remaining_seconds()
+                    )
                 # Ignore completion resets that increase the remaining time.
                 # Publish only a material deadline correction, never each tick.
                 if deadline_changed:
@@ -599,6 +610,7 @@ class HunterBLEManager:
             current_config = parse_ff83(
                 await self.transaction.read(COMMAND_UUID)
             )
+            self.transaction.set_ff83_config(current_config)
             merged_config = merge_android_ff83(
                 current_config,
                 status,
@@ -610,6 +622,7 @@ class HunterBLEManager:
                 build_ff83(merged_config),
                 response=True,
             )
+            self.transaction.set_ff83_config(merged_config)
 
         self.protocol_initialized = True
         self.state["protocol_initialized"] = True
@@ -649,39 +662,84 @@ class HunterBLEManager:
             raise HunterManagerError("Runtime must be greater than zero.")
         if zone < 1 or zone > self._capabilities.zone_count:
             raise HunterManagerError(f"Zone {zone} is not supported.")
+        other_zone = 2 if zone == 1 else 1
+        other_zone_running = bool(self.state.get(f"zone{other_zone}_running")) or (
+            self._zone_countdowns[other_zone].remaining_seconds() > 1
+        )
         try:
-            await self.transaction.start_zone(zone, runtime)
+            await self.transaction.start_zone(
+                zone,
+                runtime,
+                other_zone_running=other_zone_running,
+            )
         except TransactionPreempted:
-            # An explicit STOP took priority while START was waiting for
-            # controller confirmation. Do not publish a successful START.
             _LOGGER.debug(
                 "Hunter Zone %s START confirmation preempted by STOP",
                 zone,
             )
             return
+        self.state[f"zone{zone}_running"] = True
         self.state["running"] = True
-        self.state["active_zone"] = zone
-        # Preserve an FF8A confirmation received while the existing start
-        # transaction awaited confirmation; otherwise seed this zone.
+        self.state["active_zone"] = 1 if self.state.get("zone1_running") else 2
         current = self._zone_countdowns[zone].remaining_seconds()
         if current <= 0 or current > runtime:
             self._zone_countdowns[zone].start(runtime)
         self._publish_countdown_snapshot()
-        self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
+        if self.state["active_zone"] == zone:
+            self.state["remaining_seconds"] = self._zone_countdowns[zone].remaining_seconds()
+        await self._notify_state_changed()
+
+
+    async def stop_zone(self, zone: int) -> None:
+        """Stop only the requested valve while leaving its peer untouched."""
+        await self.ensure_connected()
+        readiness_issue = self.command_readiness_issue()
+        if readiness_issue:
+            raise HunterManagerError(readiness_issue)
+        if zone < 1 or zone > self._capabilities.zone_count:
+            raise HunterManagerError(f"Zone {zone} is not supported.")
+        other_zone = 2 if zone == 1 else 1
+        other_zone_running = bool(self.state.get(f"zone{other_zone}_running")) or (
+            self._zone_countdowns[other_zone].remaining_seconds() > 1
+        )
+        await self.transaction.stop_zone(
+            zone,
+            other_zone_running=other_zone_running,
+        )
+        self._zone_countdowns[zone].stop()
+        self.state[f"zone{zone}_running"] = False
+        self.state[f"zone{zone}_remaining_seconds"] = 0
+        self._publish_countdown_snapshot()
+        self.state["running"] = bool(
+            self.state.get("zone1_running") or self.state.get("zone2_running")
+        )
+        self.state["active_zone"] = (
+            1 if self.state.get("zone1_running")
+            else 2 if self.state.get("zone2_running")
+            else 0
+        )
+        self.state["remaining_seconds"] = (
+            self._zone_countdowns[self.state["active_zone"]].remaining_seconds()
+            if self.state["active_zone"]
+            else 0
+        )
         await self._notify_state_changed()
 
 
     async def stop(self) -> None:
+        """Stop both zones (global STOP)."""
         await self.ensure_connected()
         readiness_issue = self.command_readiness_issue()
         if readiness_issue:
             raise HunterManagerError(readiness_issue)
         await self.transaction.stop()
+        for zone in (1, 2):
+            self._zone_countdowns[zone].stop()
+            self.state[f"zone{zone}_running"] = False
+            self.state[f"zone{zone}_remaining_seconds"] = 0
         self.state["running"] = False
         self.state["active_zone"] = 0
         self.state["remaining_seconds"] = 0
-        for countdown in self._zone_countdowns.values():
-            countdown.stop()
         self._publish_countdown_snapshot()
         await self._notify_state_changed()
 
