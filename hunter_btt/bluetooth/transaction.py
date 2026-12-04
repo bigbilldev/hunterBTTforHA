@@ -418,13 +418,7 @@ class HunterTransactionEngine:
             self._ff83_write_sequence += 1
             write_id = self._ff83_write_sequence
             command_payload = bytes(payload)
-            command_name = (
-                "STOP"
-                if command_payload == STOP_PACKET
-                else "START_ARM"
-                if command_payload in (START_ARM_PACKET, START_ARM_ZONE2_PACKET)
-                else "OTHER"
-            )
+            command_name = "FF83_STATE"
 
         attempt = 0
 
