@@ -471,8 +471,8 @@ class HunterTransactionEngine:
             countdown_waiter = self.register_notification_waiter(countdown_uuid)
             try:
                 await self.write(FF83_UUID, arm_payload, response=True)
-                # Zone 0 is a valid unassigned transition report, not
-                # start confirmation. Wait for the requested zone's report.
+                # The zone is identified by the notification characteristic;
+                # wait only on this zone's FF8A/FF8F stream.
                 confirmation_deadline = asyncio.get_running_loop().time() + 8.0
                 while True:
                     remaining_wait = confirmation_deadline - asyncio.get_running_loop().time()
@@ -485,7 +485,15 @@ class HunterTransactionEngine:
                         countdown_waiter,
                         timeout=remaining_wait,
                     )
-                    countdown = decode_countdown(countdown_payload, zone=zone)
+                    try:
+                        countdown = decode_countdown(countdown_payload, zone=zone)
+                    except ValueError:
+                        # Ignore non-runtime/control frames on the stream and
+                        # wait for the next fresh protocol record.
+                        countdown_waiter = self.register_notification_waiter(
+                            countdown_uuid
+                        )
+                        continue
                     in_runtime_window = (
                         max(0, runtime_seconds - 3)
                         <= countdown.remaining_seconds
