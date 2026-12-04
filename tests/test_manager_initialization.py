@@ -39,6 +39,11 @@ class FakeInitializationTransaction:
         self.read_errors = {}
         self.ff82_payload = FF82_CAPTURE
         self.client_id = FFA5_CLIENT_ID
+        self.ff83_config = None
+
+    def set_ff83_config(self, config):
+        """Mirror the transaction engine's cached FF83 configuration."""
+        self.ff83_config = config
 
     @asynccontextmanager
     async def transaction(self):
