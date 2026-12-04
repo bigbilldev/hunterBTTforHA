@@ -122,6 +122,22 @@ class IndependentZoneTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(command[4], 0)
         self.assertEqual(command[7], 1)
 
+    async def test_stop_zone_two_leaves_zone_one_running(self):
+        self.engine.set_ff83_config(BOTH_RUNNING)
+
+        async def notify(uuid, payload):
+            if uuid == COMMAND_UUID and payload[4] == 1 and payload[7] == 0:
+                await self.engine.notification(
+                    NOTIFY_UUID,
+                    bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00"),
+                )
+
+        self.connection.client.on_write = notify
+        await self.engine.stop_zone(2, other_zone_running=True)
+        command = self.connection.client.writes[-1][1]
+        self.assertEqual(command[4], 1)
+        self.assertEqual(command[7], 0)
+
     async def test_global_stop_clears_both_zones(self):
         self.engine.set_ff83_config(BOTH_RUNNING)
 
