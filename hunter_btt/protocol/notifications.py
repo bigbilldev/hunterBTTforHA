@@ -48,15 +48,17 @@ class StatusNotification:
     raw: bytes | None = None
 
 
-# Android native Second_8A_Protocol.parse() and Second_8F_Protocol.parse()
-# both read these fields from offsets 0..15 in exactly this order.
+# Android Second_8A_Protocol.a()/parse() and Second_8F_Protocol.a()/parse()
+# serialize the type first, followed by timer, cycling run, cycling soak,
+# manual run, and external-manual time fields.
 _COUNTDOWN_FIELDS = {
-    1: (12, 13, 14),  # timer mode: tmRunHour/Minute/Second
-    2: (0, 1, 2),     # cycling run: cmRunHour/Minute/Second
-    4: (3, 4, 5),     # cycling soak: cmSoakHour/Minute/Second
-    8: (9, 10, 11),   # manual run: mRunHour/Minute/Second
-    16: (6, 7, 8),    # external manual: emHour/Minute/Second
+    1: (1, 2, 3),     # timer: tmRunHour/Minute/Second
+    2: (4, 5, 6),     # cycling run: cmRunHour/Minute/Second
+    4: (7, 8, 9),     # cycling soak: cmSoakHour/Minute/Second
+    8: (10, 11, 12),  # manual run: mRunHour/Minute/Second
+    16: (13, 14, 15), # external manual: emHour/Minute/Second
 }
+_NON_RUNTIME_TYPES = frozenset((0, 6))  # idle/default and stop/reset records
 
 
 def _decode_hms(payload: bytes, offsets: tuple[int, int, int]) -> int:
@@ -74,15 +76,14 @@ def decode_countdown(payload: bytes, *, zone: int = 1) -> RuntimeNotification:
     Decode a zone-specific FF8A/FF8F runtime notification.
 
     Native layout (both characteristics, 16 bytes):
-      0..2   cmRunHour/Minute/Second
-      3..5   cmSoakHour/Minute/Second
-      6..8   emHour/Minute/Second
-      9..11  mRunHour/Minute/Second
-      12..14 tmRunHour/Minute/Second
-      15     type
+      0     type
+      1..3  tmRunHour/Minute/Second
+      4..6  cmRunHour/Minute/Second
+      7..9  cmSoakHour/Minute/Second
+      10..12 mRunHour/Minute/Second
+      13..15 emHour/Minute/Second
 
-    The BLE characteristic determines the zone; byte 1 is cmRunMinute,
-    not a zone identifier.
+    The BLE characteristic determines the zone.
     """
     if zone not in (1, 2):
         raise ValueError(f"Invalid Hunter countdown zone: {zone}")
@@ -91,9 +92,9 @@ def decode_countdown(payload: bytes, *, zone: int = 1) -> RuntimeNotification:
             f"Hunter FF8A/FF8F payload must be exactly 16 bytes; got {len(payload)}"
         )
 
-    mode_type = payload[15]
-    if mode_type == 32:
-        # Android's run-setup handler deliberately ignores type 32.
+    mode_type = payload[0]
+    if mode_type in _NON_RUNTIME_TYPES:
+        # These records are valid protocol events but carry no active runtime.
         remaining = 0
     else:
         offsets = _COUNTDOWN_FIELDS.get(mode_type)
