@@ -7,7 +7,6 @@ from bleak.exc import BleakError
 
 from hunter_btt.bluetooth.transaction import (
     HunterTransactionEngine,
-    START_ARM_PACKET,
     TransactionError,
     TransactionWriteNotPermitted,
     build_start_arm_packet,
@@ -131,7 +130,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             if uuid != COMMAND_UUID:
                 return
             if payload in (
-                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00"),
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
             ):
                 # Emit an empty/non-runtime frame followed by the requested
