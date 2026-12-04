@@ -6,7 +6,7 @@ see docs/manual-watering-test.md for the opt-in physical-controller procedure.
 
 import unittest
 
-from hunter_btt.bluetooth.transaction import HunterTransactionEngine, START_ARM_PACKET, STOP_PACKET
+from hunter_btt.bluetooth.transaction import HunterTransactionEngine, START_ARM_PACKET
 from hunter_btt.protocol.generation import HunterGeneration
 from hunter_btt.protocol.notifications import decode_countdown
 from hunter_btt.protocol.second_generation import parse_ff82, parse_ff83
