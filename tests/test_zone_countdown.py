@@ -3,6 +3,8 @@
 import unittest
 
 from hunter_btt.countdown import ZoneCountdown
+from hunter_btt.protocol.notifications import decode_countdown, decode_notification
+from hunter_btt.protocol.uuids import COUNTDOWN_UUID, ZONE2_COUNTDOWN_UUID
 
 
 class FakeClock:
@@ -144,10 +146,6 @@ class NativeCountdownLayoutTests(unittest.TestCase):
             decode_countdown(bytes(15), zone=1)
         with self.assertRaisesRegex(ValueError, "zone"):
             decode_countdown(bytes(16), zone=3)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 if __name__ == "__main__":
