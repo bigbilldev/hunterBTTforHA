@@ -16,6 +16,7 @@ from hunter_btt.bluetooth.transaction import (
     build_zone_duration_packet,
 )
 from hunter_btt.protocol.generation import HunterGeneration
+from hunter_btt.protocol.second_generation import parse_ff83
 from hunter_btt.protocol.uuids import (
     COMMAND_UUID,
     TIME_UUID,
@@ -106,7 +107,7 @@ class DurationPacketTests(unittest.TestCase):
         )
         self.assertEqual(
             build_stop_packet(),
-            bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00"),
+            bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"),
         )
 
 
@@ -115,6 +116,9 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.connection = FakeConnection()
         self.engine = HunterTransactionEngine(self.connection)
         self.engine.set_generation(HunterGeneration.SECOND)
+        self.engine.set_ff83_config(
+            parse_ff83(bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"))
+        )
 
         self.requested_runtime = 0
         self.requested_zone = 1
@@ -142,10 +146,10 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                     remaining_hours, remainder = divmod(remaining, 3600)
                     remaining_minutes, remaining_seconds = divmod(remainder, 60)
                     countdown_payload = bytearray(16)
-                    countdown_payload[9] = remaining_hours
-                    countdown_payload[10] = remaining_minutes
-                    countdown_payload[11] = remaining_seconds
-                    countdown_payload[15] = 8  # native manual-run type
+                    countdown_payload[0] = 8  # native manual-run type
+                    countdown_payload[10] = remaining_hours
+                    countdown_payload[11] = remaining_minutes
+                    countdown_payload[12] = remaining_seconds
                     await self.engine.notification(
                         countdown_uuid,
                         bytes(countdown_payload),
@@ -159,7 +163,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
                     status_payload[10] = 0x01
                     status_payload[11] = 0x05
                 await self.engine.notification(NOTIFY_UUID, bytes(status_payload))
-            elif payload == STOP_PACKET:
+            elif payload[2:4] == bytes((1, 1)) and payload[4] == 0 and payload[7] == 0:
                 await self.engine.notification(
                     NOTIFY_UUID,
                     bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
@@ -203,8 +207,8 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             hours, remainder = divmod(remaining, 3600)
             minutes, seconds = divmod(remainder, 60)
             countdown = bytearray(16)
-            countdown[9:12] = bytes((hours, minutes, seconds))
-            countdown[15] = 8
+            countdown[0] = 8
+            countdown[10:13] = bytes((hours, minutes, seconds))
             await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
             await self.engine.notification(
                 NOTIFY_UUID,
@@ -246,8 +250,8 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             hours, remainder = divmod(remaining, 3600)
             minutes, seconds = divmod(remainder, 60)
             countdown = bytearray(16)
-            countdown[9:12] = bytes((hours, minutes, seconds))
-            countdown[15] = 8
+            countdown[0] = 8
+            countdown[10:13] = bytes((hours, minutes, seconds))
             await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
             # Fresh FF82 still reports both zones stopped.
             await self.engine.notification(
@@ -277,7 +281,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_preempts_start_waiting_for_zone_countdown(self):
         async def suppress_start_confirmation_and_confirm_stop(uuid, payload):
-            if uuid == COMMAND_UUID and payload == STOP_PACKET:
+            if uuid == COMMAND_UUID and payload[2:4] == bytes((1, 1)) and payload[4] == 0 and payload[7] == 0:
                 await self.engine.notification(
                     NOTIFY_UUID,
                     bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
@@ -314,7 +318,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             command_writes,
             [
                 bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
-                STOP_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"),
             ],
         )
 
@@ -325,7 +329,7 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             [
                 (
                     COMMAND_UUID,
-                    bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00"),
+                    bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"),
                     True,
                 )
             ],
@@ -341,8 +345,8 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         output = "\n".join(captured.output)
         self.assertIn("Hunter FF83 write begin", output)
         self.assertIn("write_id=1", output)
-        self.assertIn("command=STOP", output)
-        self.assertIn("payload=01 00 02 01 00 02 01 00 00 00 00 00", output)
+        self.assertIn("command=FF83_STATE", output)
+        self.assertIn("payload=01 00 01 01 00 01 01 00 00 00 00 00", output)
         self.assertIn("Hunter FF83 write completed", output)
         self.assertNotIn("notification cached", output)
         self.assertNotIn("last_ff83_write_id", output)
