@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from typing import Awaitable, Callable
@@ -26,7 +27,11 @@ from ..protocol.generation import HunterGeneration
 from ..protocol.notifications import decode_countdown
 from ..protocol.second_generation import (
     FF82_ZONE_ACTIVE_STATES,
+    FF82_ZONE_CLOSED_STATES,
+    FF83Config,
+    build_ff83,
     parse_ff82,
+    parse_ff83,
 )
 from ..protocol.uuids import (
     COMMAND_UUID,
@@ -167,26 +172,84 @@ def build_zone_duration_packet(runtime_seconds: int) -> bytes:
     return bytes(packet)
 
 
-def build_start_arm_packet(zone: int, runtime_seconds: int) -> bytes:
-    """Build the FF83 ARM payload with only the requested zone manually enabled.
+_DEFAULT_FF83_CONFIG = parse_ff83(
+    bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00")
+)
 
-    The duration is sent separately to FF86 (zone 1) or FF8B (zone 2).
-    FF83 byte 4 is Zone 1's manual-enable flag and byte 7 is Zone 2's.
+
+def build_zone_command_packet(
+    current: FF83Config,
+    zone: int,
+    *,
+    running: bool,
+    other_zone_running: bool | None = None,
+) -> bytes:
+    """Build an individual-zone FF83 state update without disturbing its peer.
+
+    The Android app writes the complete 12-byte FF83 state. For an individual
+    operation, only the selected zone's manual flag is changed; the other
+    zone's flag is retained or explicitly synchronized from its live state.
+    All unrelated configuration bytes are preserved.
     """
     if zone not in (1, 2):
         raise TransactionError(f"Unsupported zone {zone}.")
-    # Validate duration here as well, so callers cannot build an ARM command
-    # for an invalid runtime without also building the duration packet.
-    build_zone_duration_packet(runtime_seconds)
-    packet = bytearray(START_ARM_PACKET)
-    packet[4] = 1 if zone == 1 else 0
-    packet[7] = 1 if zone == 2 else 0
-    return bytes(packet)
+    other_running = other_zone_running
+    if zone == 1:
+        config = replace(
+            current,
+            zone1_enable_manual=running,
+            zone2_enable_manual=(
+                current.zone2_enable_manual if other_running is None else other_running
+            ),
+            special_setting=0,
+        )
+    else:
+        config = replace(
+            current,
+            zone1_enable_manual=(
+                current.zone1_enable_manual if other_running is None else other_running
+            ),
+            zone2_enable_manual=running,
+            special_setting=0,
+        )
+    return build_ff83(config)
 
 
-def build_stop_packet() -> bytes:
-    """Return the captured single-write FF83 STOP payload."""
-    return STOP_PACKET
+def build_global_stop_packet(current: FF83Config) -> bytes:
+    """Clear both manual-enable flags while preserving all other FF83 fields."""
+    return build_ff83(
+        replace(
+            current,
+            zone1_enable_manual=False,
+            zone2_enable_manual=False,
+            special_setting=0,
+        )
+    )
+
+
+def build_start_arm_packet(
+    zone: int,
+    runtime_seconds: int,
+    current: FF83Config | None = None,
+    *,
+    other_zone_running: bool | None = None,
+) -> bytes:
+    """Build a complete FF83 state packet for an individual-zone START."""
+    if not 0 < runtime_seconds <= MAX_RUNTIME:
+        raise TransactionError(
+            f"Runtime must be between 1 and {MAX_RUNTIME} seconds."
+        )
+    return build_zone_command_packet(
+        current or _DEFAULT_FF83_CONFIG,
+        zone,
+        running=True,
+        other_zone_running=other_zone_running,
+    )
+
+
+def build_stop_packet(current: FF83Config | None = None) -> bytes:
+    """Build the native global STOP state packet (not the legacy opcode capture)."""
+    return build_global_stop_packet(current or _DEFAULT_FF83_CONFIG)
 
 
 class HunterTransactionEngine:
@@ -206,6 +269,21 @@ class HunterTransactionEngine:
         self._notification_waiters: dict[str, set[NotificationWaiter]] = {}
         self._ff83_write_sequence = 0
         self._generation = HunterGeneration.UNKNOWN
+        self._ff83_config: FF83Config | None = None
+
+    def set_ff83_config(self, config: FF83Config | bytes) -> None:
+        """Seed or replace the latest complete FF83 state used for safe merges."""
+        self._ff83_config = (
+            parse_ff83(config) if isinstance(config, bytes) else config
+        )
+
+    def _require_ff83_config(self) -> FF83Config:
+        if self._ff83_config is None:
+            raise TransactionError(
+                "Current FF83 configuration is unavailable; refusing to send "
+                "a partial or guessed zone-control state."
+            )
+        return self._ff83_config
 
     @property
     def generation(self) -> HunterGeneration:
@@ -417,6 +495,8 @@ class HunterTransactionEngine:
             response=response,
             payload_length=len(payload),
         )
+        if is_ff83:
+            self._ff83_config = parse_ff83(bytes(payload))
 
     async def _wait_for_start_notification(
         self,
@@ -447,8 +527,14 @@ class HunterTransactionEngine:
                 return_exceptions=True,
             )
 
-    async def start_zone(self, zone: int, runtime_seconds: int) -> None:
-        """Start one zone using its duration characteristic, then FF83 ARM."""
+    async def start_zone(
+        self,
+        zone: int,
+        runtime_seconds: int,
+        *,
+        other_zone_running: bool | None = None,
+    ) -> None:
+        """Start one zone while preserving the other zone's current FF83 state."""
         if self._generation is not HunterGeneration.SECOND:
             raise TransactionError(
                 "START currently requires the second-generation protocol."
@@ -457,11 +543,17 @@ class HunterTransactionEngine:
             raise TransactionError(f"Unsupported zone {zone}.")
 
         duration_payload = build_zone_duration_packet(runtime_seconds)
-        arm_payload = build_start_arm_packet(zone, runtime_seconds)
         config_uuid = ZONE_CONFIG_UUID[zone]
         countdown_uuid = ZONE_COUNTDOWN_UUIDS[zone]
 
         async with self.transaction():
+            current_config = self._require_ff83_config()
+            arm_payload = build_start_arm_packet(
+                zone,
+                runtime_seconds,
+                current_config,
+                other_zone_running=other_zone_running,
+            )
             # Preserve the captured write order. Register both confirmation
             # waiters immediately before ARM so no pre-command cache can pass.
             await self.write(config_uuid, duration_payload, response=True)
@@ -522,35 +614,72 @@ class HunterTransactionEngine:
                 countdown_waiter.close()
 
 
-    async def stop(self) -> None:
-        """Write STOP once and require a fresh FF82 stopped-state confirmation."""
+    async def stop_zone(
+        self,
+        zone: int,
+        *,
+        other_zone_running: bool | None = None,
+    ) -> None:
+        """Stop one zone and require FF82 confirmation without stopping its peer."""
         if self._generation is not HunterGeneration.SECOND:
             raise TransactionError(
                 "STOP currently requires the second-generation protocol."
             )
+        if zone not in (1, 2):
+            raise TransactionError(f"Unsupported zone {zone}.")
+        await self._stop_zones(zone, other_zone_running=other_zone_running)
 
-        payload = build_stop_packet()
-        # Signal before acquiring the shared lock. If START is currently
-        # awaiting FF8A/FF82, its confirmation wait exits and releases the
-        # lock so STOP can write FF83 without waiting for the START timeout.
+    async def stop(self) -> None:
+        """Global STOP: clear both zone manual flags and confirm both are stopped."""
+        if self._generation is not HunterGeneration.SECOND:
+            raise TransactionError(
+                "STOP currently requires the second-generation protocol."
+            )
+        await self._stop_zones(None)
+
+    async def _stop_zones(
+        self,
+        zone: int | None,
+        *,
+        other_zone_running: bool | None = None,
+    ) -> None:
+        # Signal before acquiring the shared lock. STOP retains priority over a
+        # START waiting for FF8A/FF8F or FF82 confirmation.
         self._stop_requested.set()
         async with self.transaction():
-            # This STOP now owns the transaction lock; later START operations
-            # queue behind it and must not inherit this preemption request.
             self._stop_requested.clear()
+            current = self._require_ff83_config()
+            payload = (
+                build_global_stop_packet(current)
+                if zone is None
+                else build_zone_command_packet(
+                    current,
+                    zone,
+                    running=False,
+                    other_zone_running=other_zone_running,
+                )
+            )
             waiter = self.register_notification_waiter(NOTIFY_UUID)
             try:
                 await self.write(FF83_UUID, payload, response=True)
-                # A fresh FF82 state packet is authoritative. Ignore any
-                # cached stopped state from before this STOP command.
+                # Individual STOP confirms only the requested zone. Global
+                # STOP confirms both zones; either operation accepts the peer
+                # remaining active when that is the intended state.
                 for _ in range(4):
                     status_payload = await waiter.wait(timeout=5.0)
                     status = parse_ff82(status_payload)
-                    if status.zone1_state == 0x01 and status.zone2_state == 0x01:
+                    zone1_stopped = status.zone1_state in FF82_ZONE_CLOSED_STATES
+                    zone2_stopped = status.zone2_state in FF82_ZONE_CLOSED_STATES
+                    if zone is None and zone1_stopped and zone2_stopped:
+                        return
+                    if zone == 1 and zone1_stopped:
+                        return
+                    if zone == 2 and zone2_stopped:
                         return
                     waiter = self.register_notification_waiter(NOTIFY_UUID)
+                target = "both zones" if zone is None else f"Zone {zone}"
                 raise TransactionTimeout(
-                    "STOP write completed but FF82 did not confirm both zones stopped."
+                    f"STOP write completed but FF82 did not confirm {target} stopped."
                 )
             finally:
                 waiter.close()
