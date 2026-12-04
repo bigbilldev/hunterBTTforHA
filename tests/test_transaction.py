@@ -8,7 +8,6 @@ from bleak.exc import BleakError
 from hunter_btt.bluetooth.transaction import (
     HunterTransactionEngine,
     START_ARM_PACKET,
-    STOP_PACKET,
     TransactionError,
     TransactionWriteNotPermitted,
     build_start_arm_packet,
