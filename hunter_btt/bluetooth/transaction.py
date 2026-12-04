@@ -1,11 +1,14 @@
 """Hunter BTT transaction engine.
 
-Second-generation manual control follows the captured Android BLE sequence:
+Second-generation manual control follows the native Android BLE sequence:
 1. Write the requested runtime to FF86 (zone 1) or FF8B (zone 2).
 2. Await the GATT write response.
-3. Write the captured 12-byte ARM command to FF83 and await its response.
+3. Write a complete 12-byte FF83 state record with the requested zone's
+   manual-enable flag set, preserving the other zone when it is running.
+4. Confirm the requested zone through its own FF8A/FF8F countdown and FF82 state.
 
-STOP is one FF83 write using the captured global STOP command.
+Individual STOP clears only the selected zone's manual flag. Global STOP clears
+both flags. STOP remains safety-priority and preempts a pending START.
 
 Second-generation connection initialization is performed by the BLE manager.
 It reads the current six-byte client ID from FFA5 and builds the FF81 payload
@@ -46,8 +49,9 @@ FF83_UUID = COMMAND_UUID
 MAX_RUNTIME = 3600
 MAX_RETRIES = 2
 
-# Captured manual ARM and STOP writes from
-# protocol/second/Some interesting results from sniff.txt.
+# Historical captured packets retained for diagnostics/backwards compatibility.
+# Manual control now builds complete FF83 state records from the current config;
+# STOP_PACKET is not used for either individual or global stop operations.
 START_ARM_PACKET = bytes.fromhex("01 00 01 01 01 01 01 00 00 00 00 00")
 START_ARM_ZONE2_PACKET = bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00")
 STOP_PACKET = bytes.fromhex("01 00 02 01 00 02 01 00 00 00 00 00")
