@@ -49,7 +49,7 @@ The previously captured packet `01 00 02 01 00 02 01 00 00 00 00 00` is not the 
 | 12 | zone1Conflict |
 | 13 | zone2Conflict |
 
-The Home Assistant state model must keep each zone's running state and countdown independently. A single `active_zone` field is retained only as a legacy convenience; it cannot represent simultaneous watering.
+The Home Assistant state model must keep each zone's running state and countdown independently. The app also treats FF82 state `0x11` as a manual-running state (alongside the observed `0x05` and `0x09` active states). A single `active_zone` field is retained only as a legacy convenience; it cannot represent simultaneous watering.
 
 ### FF8A and FF8F share the same native 16-byte countdown record
 
