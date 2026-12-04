@@ -222,6 +222,24 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["active_zone"], 1)
         self.assertEqual(notified, [(True, 1)])
 
+    async def test_ff82_11_is_manual_running_state(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState()
+        manager._listeners = set()
+        manager._state_callback = None
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 00 00 01 01 00 00 11 01 80 00"),
+        )
+
+        self.assertTrue(manager.state["zone1_running"])
+        self.assertFalse(manager.state["zone2_running"])
+        self.assertTrue(manager.state["running"])
+        self.assertEqual(manager.state["zone1_valve_state"], 0x11)
+
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
