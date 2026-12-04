@@ -104,7 +104,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
 
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 13 00 00 00 08"),
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 13 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
 
@@ -112,7 +112,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         # Do not interpret that reset as an increase in remaining time.
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 00 14 00 00 00 08"),
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 00 14 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 19)
         self.assertEqual(notified, [])
@@ -156,7 +156,7 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         monotonic.advance(5)
         wall.advance(5)
         payload = bytes.fromhex(
-            "00 00 00 00 00 00 00 00 00 00 00 0C 00 00 00 08"
+            "08 00 00 00 00 00 00 00 00 00 00 00 0C 00 00 00"
         )
         await manager._handle_notification(COUNTDOWN_UUID, payload)
 
@@ -221,6 +221,24 @@ class ManagerRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager.state["running"])
         self.assertEqual(manager.state["active_zone"], 1)
         self.assertEqual(notified, [(True, 1)])
+
+    async def test_ff82_11_is_manual_running_state(self):
+        manager = HunterBLEManager.__new__(HunterBLEManager)
+        manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
+        manager.transaction = HunterTransactionEngine(None)
+        manager.state = HunterState()
+        manager._listeners = set()
+        manager._state_callback = None
+
+        await manager._handle_notification(
+            NOTIFY_UUID,
+            bytes.fromhex("01 00 01 01 00 00 01 01 00 00 11 01 80 00"),
+        )
+
+        self.assertTrue(manager.state["zone1_running"])
+        self.assertFalse(manager.state["zone2_running"])
+        self.assertTrue(manager.state["running"])
+        self.assertEqual(manager.state["zone1_valve_state"], 0x11)
 
     async def test_ff82_running_notification_sets_active_zone(self):
         manager = HunterBLEManager.__new__(HunterBLEManager)

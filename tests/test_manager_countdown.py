@@ -10,8 +10,8 @@ from hunter_btt.protocol.uuids import COUNTDOWN_UUID, ZONE2_COUNTDOWN_UUID, NOTI
 
 FF82_ZONE1_RUNNING = bytes.fromhex("01 00 01 01 01 00 01 01 00 00 05 01 80 00")
 FF82_ALL_STOPPED = bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00")
-FF8A_ZONE1_405_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2D 00 00 00 08")
-FF8F_ZONE2_300_SECONDS = bytes.fromhex("00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 08")
+FF8A_ZONE1_405_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 06 2D 00 00 00")
+FF8F_ZONE2_300_SECONDS = bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00")
 
 
 class FakeTransaction:
@@ -46,6 +46,20 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         await manager._handle_notification(COUNTDOWN_UUID, FF8A_ZONE1_405_SECONDS)
         self.assertEqual(manager.state["zone_countdowns"], {1: 405, 2: 0})
         self.assertEqual(manager.state["remaining_seconds"], 405)
+
+    async def test_both_countdown_channels_update_when_both_zones_are_running(self):
+        manager = self._manager()
+        both_running = bytes.fromhex(
+            "01 00 01 01 01 00 01 01 01 00 05 05 80 00"
+        )
+        await manager._handle_notification(NOTIFY_UUID, both_running)
+        await manager._handle_notification(COUNTDOWN_UUID, FF8A_ZONE1_405_SECONDS)
+        await manager._handle_notification(ZONE2_COUNTDOWN_UUID, FF8F_ZONE2_300_SECONDS)
+
+        self.assertTrue(manager.state["zone1_running"])
+        self.assertTrue(manager.state["zone2_running"])
+        self.assertEqual(manager.state["zone_countdowns"], {1: 405, 2: 300})
+        self.assertTrue(manager.state["running"])
 
     async def test_ff8f_for_zone_two_is_ignored_when_zone_one_is_active(self):
         manager = self._manager()
@@ -125,7 +139,7 @@ class ManagerCountdownTests(unittest.IsolatedAsyncioTestCase):
         wall.advance(1)
         await manager._handle_notification(
             COUNTDOWN_UUID,
-            bytes.fromhex("00 00 00 00 00 00 00 00 00 00 06 2C 00 00 00 08"),
+            bytes.fromhex("08 00 00 00 00 00 00 00 00 00 00 06 2C 00 00 00"),
         )
         self.assertEqual(manager.state["remaining_seconds"], 404)
         self.assertEqual(manager.state["zone_deadlines"][1], first_deadline)

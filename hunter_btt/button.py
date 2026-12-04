@@ -33,8 +33,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ),
         HunterButtonDescription(
             key="stop",
-            name="Stop Watering",
+            name="Stop All Watering",
             command="stop",
+        ),
+        HunterButtonDescription(
+            key="stop_zone1",
+            name="Stop Watering Zone 1",
+            command="stop_zone",
+            zone=1,
         ),
         HunterButtonDescription(
             key="refresh",
@@ -44,12 +50,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
     ]
 
     if coordinator.zone_count > 1:
-        buttons.append(
-            HunterButtonDescription(
-                key="start_zone2",
-                name="Start Watering Zone 2",
-                command="start",
-                zone=2,
+        buttons.extend(
+            (
+                HunterButtonDescription(
+                    key="start_zone2",
+                    name="Start Watering Zone 2",
+                    command="start",
+                    zone=2,
+                ),
+                HunterButtonDescription(
+                    key="stop_zone2",
+                    name="Stop Watering Zone 2",
+                    command="stop_zone",
+                    zone=2,
+                ),
             )
         )
 
@@ -74,6 +88,11 @@ class HunterButton(HunterEntity, ButtonEntity):
 
         elif command == "stop":
             await self.coordinator.async_stop()
+
+        elif command == "stop_zone":
+            await self.coordinator.async_stop_zone(
+                self.entity_description.zone or 1
+            )
 
         elif command == "refresh":
             await self.coordinator.async_request_refresh()

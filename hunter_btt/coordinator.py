@@ -150,7 +150,13 @@ class HunterDataUpdateCoordinator(DataUpdateCoordinator[HunterState]):
         self.async_set_updated_data(self.data)
 
 
+    async def async_stop_zone(self, zone: int) -> None:
+        await self._manager.stop_zone(zone)
+        self.data = self._manager.state
+        self.async_set_updated_data(self.data)
+
     async def async_stop(self) -> None:
+        """Stop both zones."""
         await self._manager.stop()
         self.data = self._manager.state
         self.async_set_updated_data(self.data)
