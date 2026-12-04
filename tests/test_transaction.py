@@ -230,6 +230,38 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
             0,
         )
 
+    async def test_zone_countdown_is_not_enough_without_ff82_active_state(self):
+        async def emit_countdown_without_active_ff82(uuid, payload):
+            if uuid in (ZONE1_CONFIG_UUID, ZONE2_CONFIG_UUID):
+                hours, minutes, seconds = payload[11:14]
+                self.requested_runtime = hours * 3600 + minutes * 60 + seconds
+                return
+            if uuid != COMMAND_UUID or payload not in (
+                START_ARM_PACKET,
+                bytes.fromhex("01 00 01 01 00 01 01 01 00 00 00 00"),
+            ):
+                return
+
+            remaining = max(1, self.requested_runtime - 1)
+            hours, remainder = divmod(remaining, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            countdown = bytearray(16)
+            countdown[9:12] = bytes((hours, minutes, seconds))
+            countdown[15] = 8
+            await self.engine.notification(ZONE_COUNTDOWN_UUIDS[1], bytes(countdown))
+            # Fresh FF82 still reports both zones stopped.
+            await self.engine.notification(
+                NOTIFY_UUID,
+                bytes.fromhex("01 00 01 01 00 00 01 01 00 00 01 01 80 00"),
+            )
+
+        self.connection.client.on_write = emit_countdown_without_active_ff82
+        with self.assertRaisesRegex(
+            TransactionError,
+            "FF82 did not confirm Zone 1 running",
+        ):
+            await self.engine.start_zone(1, 600)
+
     async def test_zone_two_start_uses_zone_two_config(self):
         await self.engine.start_zone(2, 10)
         self.assertEqual(
