@@ -475,10 +475,7 @@ class HunterBLEManager:
             )
             self._notification_status = dict(subscription_status or {})
             if self._generation is HunterGeneration.SECOND:
-                if (
-                    self._notification_status
-                    and self._notification_status.get(NOTIFY_UUID) != "subscribed"
-                ):
+                if self._notification_status.get(NOTIFY_UUID) != "subscribed":
                     _LOGGER.error(
                         "Hunter FF82 notifications are unavailable; "
                         "second-generation valve control remains disabled: %s",

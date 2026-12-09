@@ -122,7 +122,7 @@ class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         class FakeClient:
             async def subscribe(self, callback, *, notification_uuids=None):
                 events.append(("subscribe", notification_uuids))
-                return {}
+                return {NOTIFY_UUID: "subscribed"}
 
         manager = HunterBLEManager.__new__(HunterBLEManager)
         manager._hass = None
