@@ -280,7 +280,8 @@ class HunterTransactionEngine:
         self._transport_error_callback = callback
 
     def _notify_transport_error(self, error: BaseException) -> None:
-        """Invalidate manager readiness without reconnecting inside a transaction."""
+        """Invalidate this session and notify the manager without reconnecting."""
+        self.invalidate_session()
         callback = self._transport_error_callback
         if callback is not None:
             callback(error)

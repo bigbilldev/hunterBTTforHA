@@ -82,6 +82,7 @@ class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
         events = []
 
         class FakeConnection:
+            connected = True
             service_uuids = {SECOND_SERVICE_UUID}
             characteristic_uuids = {
                 COMMAND_UUID,
@@ -110,6 +111,9 @@ class NotificationSubscriptionTests(unittest.IsolatedAsyncioTestCase):
 
         class FakeTransaction:
             def clear_notification(self, uuid):
+                return None
+
+            def invalidate_session(self):
                 return None
 
             def set_generation(self, generation):

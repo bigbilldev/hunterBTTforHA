@@ -368,7 +368,6 @@ class HunterBLEManager:
         self.protocol_initialized = False
         self.state["protocol_initialized"] = False
         self._transport_error_seen = True
-        self.transaction.invalidate_session()
         _LOGGER.warning(
             "Hunter BLE transport failed; protocol session invalidated: %s",
             error,
