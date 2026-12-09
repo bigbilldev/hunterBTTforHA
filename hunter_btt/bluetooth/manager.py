@@ -87,6 +87,7 @@ class HunterBLEManager:
         self.transaction = HunterTransactionEngine(self.connection)
         self.transaction.set_transport_error_callback(self._on_transport_error)
         self._notification_status: dict[str, str] = {}
+        self._transport_error_seen = False
 
         self._generation = HunterGeneration.UNKNOWN
         self._capabilities = HunterCapabilities(
@@ -366,6 +367,7 @@ class HunterBLEManager:
         self.connected = False
         self.protocol_initialized = False
         self.state["protocol_initialized"] = False
+        self._transport_error_seen = True
         self.transaction.invalidate_session()
         _LOGGER.warning(
             "Hunter BLE transport failed; protocol session invalidated: %s",
@@ -379,6 +381,7 @@ class HunterBLEManager:
 
         self.transaction.invalidate_session()
         self._notification_status = {}
+        self._transport_error_seen = False
         self.protocol_initialized = False
         self.state["protocol_initialized"] = False
 
@@ -486,6 +489,12 @@ class HunterBLEManager:
                     await self._initialize_second_generation_if_supported()
             else:
                 self.protocol_initialized = True
+
+            if self._transport_error_seen or not self.connection.connected:
+                raise HunterManagerError(
+                    "BLE transport failed during Hunter protocol initialization; "
+                    "the session was not marked connected."
+                )
 
             readiness_issue = self.command_readiness_issue()
             if readiness_issue:
@@ -769,19 +778,25 @@ class HunterBLEManager:
         if zone < 1 or zone > self._capabilities.zone_count:
             raise HunterManagerError(f"Zone {zone} is not supported.")
         other_zone = 2 if zone == 1 else 1
-        other_zone_running = bool(self.state.get(f"zone{other_zone}_running")) or (
-            self._zone_countdowns[other_zone].remaining_seconds() > 1
-        )
         # A fresh manager connection runs the Android-compatible FF82 read
         # during initialization. If that authoritative state already says
         # closed, do not demand a redundant post-command notification.
         valve_state = self.state.get(f"zone{zone}_valve_state")
         if valve_state not in FF82_ZONE_CLOSED_STATES:
-            await self._stop_with_recovery(
-                lambda: self.transaction.stop_zone(
+            async def stop_selected_zone() -> None:
+                # Recompute the peer state after recovery. A captured value
+                # from the old BLE session must not clear a peer valve that
+                # became active before the retry.
+                other_zone_running = bool(
+                    self.state.get(f"zone{other_zone}_running")
+                ) or self._zone_countdowns[other_zone].remaining_seconds() > 1
+                await self.transaction.stop_zone(
                     zone,
                     other_zone_running=other_zone_running,
-                ),
+                )
+
+            await self._stop_with_recovery(
+                stop_selected_zone,
                 target=f"Zone {zone}",
             )
         self._zone_countdowns[zone].stop()

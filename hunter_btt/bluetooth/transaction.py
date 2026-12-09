@@ -295,6 +295,16 @@ class HunterTransactionEngine:
             for waiter in tuple(waiters):
                 if not waiter.future.done():
                     waiter.future.set_exception(invalidated)
+                    # A write may fail before its caller reaches waiter.wait().
+                    # Retrieve the exception to avoid an unobserved-Future
+                    # warning; an eventual await still receives the exception.
+                    waiter.future.add_done_callback(
+                        lambda future: (
+                            future.exception()
+                            if not future.cancelled()
+                            else None
+                        )
+                    )
         self._notification_waiters.clear()
         self._notifications.clear()
         self._notification_sequence.clear()

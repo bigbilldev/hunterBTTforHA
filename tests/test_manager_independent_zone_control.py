@@ -148,5 +148,31 @@ class ManagerIndependentZoneTests(unittest.IsolatedAsyncioTestCase):
         manager.reconnect.assert_not_awaited()
 
 
+    async def test_stop_recomputes_peer_running_state_after_recovery(self):
+        manager = self._manager()
+        manager.state["zone1_running"] = True
+        calls = 0
+
+        async def stop_zone(zone, *, other_zone_running=None):
+            nonlocal calls
+            calls += 1
+            manager.transaction.stop_calls.append((zone, other_zone_running))
+            if calls == 1:
+                raise TransactionError("FF82 confirmation timed out")
+            self.assertTrue(manager.state["zone2_running"])
+
+        manager.transaction.stop_zone = stop_zone
+
+        async def recover():
+            manager.state["zone2_running"] = True
+            manager._zone_countdowns[2].start(90)
+
+        manager.reconnect = AsyncMock(side_effect=recover)
+        await manager.stop_zone(1)
+
+        self.assertEqual(manager.transaction.stop_calls, [(1, False), (1, True)])
+        manager.reconnect.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
