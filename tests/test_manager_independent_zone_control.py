@@ -137,15 +137,46 @@ class ManagerIndependentZoneTests(unittest.IsolatedAsyncioTestCase):
         manager.reconnect.assert_not_awaited()
         self.assertTrue(manager.state["zone1_running"])
 
-    async def test_stop_skips_command_when_fresh_state_already_reports_closed(self):
+    async def test_stop_does_not_trust_cached_closed_state_before_first_command(self):
         manager = self._manager(zone_count=1)
         manager.state["zone1_valve_state"] = next(iter(FF82_ZONE_CLOSED_STATES))
         manager.state["zone1_running"] = False
 
         await manager.stop_zone(1)
 
-        self.assertEqual(manager.transaction.stop_calls, [])
+        self.assertEqual(manager.transaction.stop_calls, [(1, False)])
         manager.reconnect.assert_not_awaited()
+
+    async def test_recovery_accepts_fresh_ff82_closed_state_without_replaying_stop(self):
+        manager = self._manager(zone_count=1)
+        manager.state["zone1_running"] = True
+        manager.transaction.stop_errors = [
+            TransactionError("FF82 confirmation timed out")
+        ]
+
+        async def recover():
+            manager.state["zone1_valve_state"] = next(iter(FF82_ZONE_CLOSED_STATES))
+            manager.state["zone1_running"] = False
+
+        manager.reconnect = AsyncMock(side_effect=recover)
+        await manager.stop_zone(1)
+
+        self.assertEqual(manager.transaction.stop_calls, [(1, False)])
+        manager.reconnect.assert_awaited_once()
+
+    async def test_permanent_att_rejection_on_recovery_retry_is_not_reclassified(self):
+        manager = self._manager()
+        manager.state["zone1_running"] = True
+        manager.transaction.stop_errors = [
+            TransactionError("FF82 confirmation timed out"),
+            TransactionWriteNotPermitted("ATT 0x03 Write Not Permitted"),
+        ]
+
+        with self.assertRaises(TransactionWriteNotPermitted):
+            await manager.stop_zone(1)
+
+        manager.reconnect.assert_awaited_once()
+        self.assertTrue(manager.state["zone1_running"])
 
 
     async def test_stop_recomputes_peer_running_state_after_recovery(self):
