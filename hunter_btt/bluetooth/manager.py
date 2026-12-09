@@ -739,8 +739,20 @@ class HunterBLEManager:
         await self._notify_state_changed()
 
 
-    async def _stop_with_recovery(self, stop_operation, *, target: str) -> None:
-        """Run STOP, recover the entire protocol session once, and retry safely."""
+    async def _stop_with_recovery(
+        self,
+        stop_operation,
+        *,
+        target: str,
+        already_stopped=None,
+    ) -> None:
+        """Run STOP, recover the entire protocol session once, and retry safely.
+
+        The first STOP is always sent: cached manager state may be stale.
+        Only after a complete reconnect (whose initialization reads FF82) may
+        an already-closed controller state satisfy the operation without a
+        redundant second command.
+        """
         try:
             await stop_operation()
             return
@@ -761,7 +773,17 @@ class HunterBLEManager:
             readiness_issue = self.command_readiness_issue()
             if readiness_issue:
                 raise HunterManagerError(readiness_issue)
+            # Manager initialization reads the controller's current FF82 state.
+            # Do not infer stopped from a stale pre-reconnect cache.
+            if already_stopped is not None and already_stopped():
+                _LOGGER.info(
+                    "Hunter STOP for %s confirmed by fresh FF82 state after recovery",
+                    target,
+                )
+                return
             await stop_operation()
+        except TransactionWriteNotPermitted:
+            raise
         except Exception as retry_error:
             self._on_transport_error(retry_error)
             raise HunterManagerError(
@@ -778,27 +800,26 @@ class HunterBLEManager:
         if zone < 1 or zone > self._capabilities.zone_count:
             raise HunterManagerError(f"Zone {zone} is not supported.")
         other_zone = 2 if zone == 1 else 1
-        # A fresh manager connection runs the Android-compatible FF82 read
-        # during initialization. If that authoritative state already says
-        # closed, do not demand a redundant post-command notification.
-        valve_state = self.state.get(f"zone{zone}_valve_state")
-        if valve_state not in FF82_ZONE_CLOSED_STATES:
-            async def stop_selected_zone() -> None:
-                # Recompute the peer state after recovery. A captured value
-                # from the old BLE session must not clear a peer valve that
-                # became active before the retry.
-                other_zone_running = bool(
-                    self.state.get(f"zone{other_zone}_running")
-                ) or self._zone_countdowns[other_zone].remaining_seconds() > 1
-                await self.transaction.stop_zone(
-                    zone,
-                    other_zone_running=other_zone_running,
-                )
-
-            await self._stop_with_recovery(
-                stop_selected_zone,
-                target=f"Zone {zone}",
+        async def stop_selected_zone() -> None:
+            # Recompute the peer state after recovery. A captured value from
+            # the old BLE session must not clear a peer valve that became
+            # active before the retry.
+            other_zone_running = bool(
+                self.state.get(f"zone{other_zone}_running")
+            ) or self._zone_countdowns[other_zone].remaining_seconds() > 1
+            await self.transaction.stop_zone(
+                zone,
+                other_zone_running=other_zone_running,
             )
+
+        await self._stop_with_recovery(
+            stop_selected_zone,
+            target=f"Zone {zone}",
+            already_stopped=lambda: (
+                self.state.get(f"zone{zone}_valve_state")
+                in FF82_ZONE_CLOSED_STATES
+            ),
+        )
         self._zone_countdowns[zone].stop()
         self.state[f"zone{zone}_running"] = False
         self.state[f"zone{zone}_remaining_seconds"] = 0
@@ -825,15 +846,14 @@ class HunterBLEManager:
         readiness_issue = self.command_readiness_issue()
         if readiness_issue:
             raise HunterManagerError(readiness_issue)
-        both_closed = all(
-            self.state.get(f"zone{zone}_valve_state") in FF82_ZONE_CLOSED_STATES
-            for zone in (1, 2)
+        await self._stop_with_recovery(
+            self.transaction.stop,
+            target="both zones",
+            already_stopped=lambda: all(
+                self.state.get(f"zone{zone}_valve_state") in FF82_ZONE_CLOSED_STATES
+                for zone in (1, 2)
+            ),
         )
-        if not both_closed:
-            await self._stop_with_recovery(
-                self.transaction.stop,
-                target="both zones",
-            )
         for zone in (1, 2):
             self._zone_countdowns[zone].stop()
             self.state[f"zone{zone}_running"] = False
