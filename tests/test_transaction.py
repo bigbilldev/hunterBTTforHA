@@ -381,14 +381,17 @@ class TransactionSequenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connection.reconnect_calls, 0)
         self.assertEqual(self.connection.client.writes[0][0], TIME_UUID)
 
-    async def test_other_bleak_errors_keep_retry_behavior(self):
+    async def test_transport_errors_invalidate_session_without_transport_only_retry(self):
         self.connection.client.write_error = BleakError("temporary transport failure")
 
         with self.assertRaises(TransactionError):
             await self.engine.start_zone(1, 10)
 
-        self.assertEqual(len(self.connection.client.writes), 3)
-        self.assertEqual(self.connection.reconnect_calls, 2)
+        # A failed write may already have reached the controller. The engine
+        # must not replay it or reconnect without manager initialization.
+        self.assertEqual(len(self.connection.client.writes), 1)
+        self.assertEqual(self.connection.reconnect_calls, 0)
+        self.assertIsNone(self.engine._ff83_config)
 
     async def test_invalid_zone_does_not_write(self):
         with self.assertRaises(TransactionError):

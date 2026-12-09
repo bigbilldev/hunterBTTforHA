@@ -85,6 +85,9 @@ class HunterBLEManager:
         self.client = HunterBLEClient(hass, address)
         self.connection = HunterConnection(hass, self.client)
         self.transaction = HunterTransactionEngine(self.connection)
+        self.transaction.set_transport_error_callback(self._on_transport_error)
+        self._notification_status: dict[str, str] = {}
+        self._transport_error_seen = False
 
         self._generation = HunterGeneration.UNKNOWN
         self._capabilities = HunterCapabilities(
@@ -147,6 +150,12 @@ class HunterBLEManager:
             )
         if not self.protocol_initialized:
             return "Second-generation controller initialization has not completed successfully."
+        notification_status = getattr(self, "_notification_status", {})
+        if notification_status and notification_status.get(NOTIFY_UUID) != "subscribed":
+            return (
+                "FF82 status notifications are not active; valve STOP cannot "
+                "be safely confirmed on this BLE session."
+            )
         return None
 
     def add_listener(self, callback):
@@ -353,11 +362,25 @@ class HunterBLEManager:
                 if deadline_changed:
                     await self._notify_state_changed()
 
+    def _on_transport_error(self, error: BaseException) -> None:
+        """Mark the current protocol session unusable after a GATT transport error."""
+        self.connected = False
+        self.protocol_initialized = False
+        self.state["protocol_initialized"] = False
+        self._transport_error_seen = True
+        _LOGGER.warning(
+            "Hunter BLE transport failed; protocol session invalidated: %s",
+            error,
+        )
+
     async def connect(self) -> None:
         """Connect, enumerate GATT, then identify protocol and zones."""
         if self.connected and self.connection.connected:
             return
 
+        self.transaction.invalidate_session()
+        self._notification_status = {}
+        self._transport_error_seen = False
         self.protocol_initialized = False
         self.state["protocol_initialized"] = False
 
@@ -446,14 +469,28 @@ class HunterBLEManager:
                 if self._generation is HunterGeneration.SECOND
                 else None
             )
-            await self.client.subscribe(
+            subscription_status = await self.client.subscribe(
                 self._handle_notification,
                 notification_uuids=notification_uuids,
             )
+            self._notification_status = dict(subscription_status or {})
             if self._generation is HunterGeneration.SECOND:
-                await self._initialize_second_generation_if_supported()
+                if self._notification_status.get(NOTIFY_UUID) != "subscribed":
+                    _LOGGER.error(
+                        "Hunter FF82 notifications are unavailable; "
+                        "second-generation valve control remains disabled: %s",
+                        self._notification_status.get(NOTIFY_UUID, "missing status"),
+                    )
+                else:
+                    await self._initialize_second_generation_if_supported()
             else:
                 self.protocol_initialized = True
+
+            if self._transport_error_seen or not self.connection.connected:
+                raise HunterManagerError(
+                    "BLE transport failed during Hunter protocol initialization; "
+                    "the session was not marked connected."
+                )
 
             readiness_issue = self.command_readiness_issue()
             if readiness_issue:
@@ -633,24 +670,32 @@ class HunterBLEManager:
         )
 
     async def disconnect(self) -> None:
+        self.connected = False
+        self.protocol_initialized = False
+        self.state["protocol_initialized"] = False
+        self._notification_status = {}
+        self.transaction.invalidate_session()
         try:
             await self.client.unsubscribe()
         except Exception:
             pass
         await self.connection.disconnect()
-        self.connected = False
-        self.protocol_initialized = False
-        self.state["protocol_initialized"] = False
         self.transaction.set_generation(HunterGeneration.UNKNOWN)
         await self._notify_state_changed()
 
     async def ensure_connected(self) -> None:
-        if not self.connected or not self.connection.connected:
+        if self.connected and self.connection.connected:
+            return
+        # If the manager lost protocol readiness while the transport still
+        # appears connected, force a new GATT session rather than reusing it.
+        if self.connection.connected:
+            await self.reconnect()
+        else:
             await self.connect()
 
     async def reconnect(self) -> None:
-        await self.connection.reconnect()
-        self.connected = False
+        """Rebuild the BLE transport and the complete Hunter protocol session."""
+        await self.disconnect()
         await self.connect()
 
     async def start_zone(self, zone: int, runtime: int) -> None:
@@ -690,6 +735,58 @@ class HunterBLEManager:
         await self._notify_state_changed()
 
 
+    async def _stop_with_recovery(
+        self,
+        stop_operation,
+        *,
+        target: str,
+        already_stopped=None,
+    ) -> None:
+        """Run STOP, recover the entire protocol session once, and retry safely.
+
+        The first STOP is always sent: cached manager state may be stale.
+        Only after a complete reconnect (whose initialization reads FF82) may
+        an already-closed controller state satisfy the operation without a
+        redundant second command.
+        """
+        try:
+            await stop_operation()
+            return
+        except TransactionWriteNotPermitted:
+            # A permanent ATT permission rejection is not a broken session and
+            # must not be retried as though reconnecting could change GATT access.
+            raise
+        except TransactionError as first_error:
+            _LOGGER.warning(
+                "Hunter STOP for %s was not confirmed; rebuilding BLE session "
+                "before one retry: %s",
+                target,
+                first_error,
+            )
+
+        try:
+            await self.reconnect()
+            readiness_issue = self.command_readiness_issue()
+            if readiness_issue:
+                raise HunterManagerError(readiness_issue)
+            # Manager initialization reads the controller's current FF82 state.
+            # Do not infer stopped from a stale pre-reconnect cache.
+            if already_stopped is not None and already_stopped():
+                _LOGGER.info(
+                    "Hunter STOP for %s confirmed by fresh FF82 state after recovery",
+                    target,
+                )
+                return
+            await stop_operation()
+        except TransactionWriteNotPermitted:
+            raise
+        except Exception as retry_error:
+            self._on_transport_error(retry_error)
+            raise HunterManagerError(
+                f"STOP for {target} could not be confirmed after BLE recovery: "
+                f"{retry_error}"
+            ) from retry_error
+
     async def stop_zone(self, zone: int) -> None:
         """Stop only the requested valve while leaving its peer untouched."""
         await self.ensure_connected()
@@ -699,12 +796,25 @@ class HunterBLEManager:
         if zone < 1 or zone > self._capabilities.zone_count:
             raise HunterManagerError(f"Zone {zone} is not supported.")
         other_zone = 2 if zone == 1 else 1
-        other_zone_running = bool(self.state.get(f"zone{other_zone}_running")) or (
-            self._zone_countdowns[other_zone].remaining_seconds() > 1
-        )
-        await self.transaction.stop_zone(
-            zone,
-            other_zone_running=other_zone_running,
+        async def stop_selected_zone() -> None:
+            # Recompute the peer state after recovery. A captured value from
+            # the old BLE session must not clear a peer valve that became
+            # active before the retry.
+            other_zone_running = bool(
+                self.state.get(f"zone{other_zone}_running")
+            ) or self._zone_countdowns[other_zone].remaining_seconds() > 1
+            await self.transaction.stop_zone(
+                zone,
+                other_zone_running=other_zone_running,
+            )
+
+        await self._stop_with_recovery(
+            stop_selected_zone,
+            target=f"Zone {zone}",
+            already_stopped=lambda: (
+                self.state.get(f"zone{zone}_valve_state")
+                in FF82_ZONE_CLOSED_STATES
+            ),
         )
         self._zone_countdowns[zone].stop()
         self.state[f"zone{zone}_running"] = False
@@ -732,7 +842,14 @@ class HunterBLEManager:
         readiness_issue = self.command_readiness_issue()
         if readiness_issue:
             raise HunterManagerError(readiness_issue)
-        await self.transaction.stop()
+        await self._stop_with_recovery(
+            self.transaction.stop,
+            target="both zones",
+            already_stopped=lambda: all(
+                self.state.get(f"zone{zone}_valve_state") in FF82_ZONE_CLOSED_STATES
+                for zone in (1, 2)
+            ),
+        )
         for zone in (1, 2):
             self._zone_countdowns[zone].stop()
             self.state[f"zone{zone}_running"] = False
