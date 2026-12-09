@@ -65,6 +65,33 @@ class NotificationWaitTests(unittest.IsolatedAsyncioTestCase):
         ):
             await engine.wait_for_notification(NOTIFY_UUID, timeout=0.01)
 
+    async def test_session_invalidation_fails_old_waiters_and_clears_cached_state(self):
+        from hunter_btt.bluetooth.transaction import TransactionSessionInvalidated
+        from hunter_btt.protocol.second_generation import parse_ff83
+
+        engine = HunterTransactionEngine(None)
+        engine.set_ff83_config(
+            parse_ff83(bytes.fromhex("01 00 01 01 00 01 01 00 00 00 00 00"))
+        )
+        waiter = engine.register_notification_waiter(NOTIFY_UUID)
+        await engine.notification(NOTIFY_UUID, b"old-session")
+        # Register another waiter after the old notification cursor.
+        waiter = engine.register_notification_waiter(NOTIFY_UUID)
+
+        engine.invalidate_session()
+
+        with self.assertRaises(TransactionSessionInvalidated):
+            await waiter.wait(timeout=0.1)
+        self.assertIsNone(engine._ff83_config)
+        self.assertEqual(engine._notifications, {})
+        self.assertEqual(engine._notification_sequence, {})
+
+        # A new-session notification starts from a clean sequence and is
+        # available only to a waiter created in the new epoch.
+        fresh_waiter = engine.register_notification_waiter(NOTIFY_UUID)
+        await engine.notification(NOTIFY_UUID, b"new-session")
+        self.assertEqual(await fresh_waiter.wait(timeout=0.1), b"new-session")
+
 
 if __name__ == "__main__":
     unittest.main()

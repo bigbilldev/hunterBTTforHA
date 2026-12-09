@@ -2,8 +2,11 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-from hunter_btt.bluetooth.manager import HunterBLEManager
+from hunter_btt.bluetooth.manager import HunterBLEManager, HunterManagerError
+from hunter_btt.bluetooth.transaction import TransactionError, TransactionWriteNotPermitted
+from hunter_btt.protocol.second_generation import FF82_ZONE_CLOSED_STATES
 from hunter_btt.countdown import ZoneCountdown
 from hunter_btt.models import HunterState
 
@@ -12,24 +15,37 @@ class FakeTransaction:
     def __init__(self):
         self.start_calls = []
         self.stop_calls = []
+        self.stop_errors = []
 
     async def start_zone(self, zone, runtime, *, other_zone_running=None):
         self.start_calls.append((zone, runtime, other_zone_running))
 
     async def stop_zone(self, zone, *, other_zone_running=None):
         self.stop_calls.append((zone, other_zone_running))
+        if self.stop_errors:
+            error = self.stop_errors.pop(0)
+            if error is not None:
+                raise error
+
+    async def stop(self):
+        self.stop_calls.append(("all", None))
+        if self.stop_errors:
+            error = self.stop_errors.pop(0)
+            if error is not None:
+                raise error
 
 
 class ManagerIndependentZoneTests(unittest.IsolatedAsyncioTestCase):
-    def _manager(self):
+    def _manager(self, zone_count=2):
         manager = HunterBLEManager.__new__(HunterBLEManager)
-        manager._capabilities = SimpleNamespace(zone_count=2)
+        manager._capabilities = SimpleNamespace(zone_count=zone_count)
         manager._zone_countdowns = {1: ZoneCountdown(), 2: ZoneCountdown()}
         manager.transaction = FakeTransaction()
         manager.state = HunterState()
         manager._listeners = set()
         manager._state_callback = None
         manager.command_readiness_issue = lambda: None
+        manager.reconnect = AsyncMock()
 
         async def ensure_connected():
             return None
@@ -82,6 +98,54 @@ class ManagerIndependentZoneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.state["active_zone"], 1)
         self.assertEqual(manager.state["remaining_seconds"], 45)
         self.assertEqual(manager.state["zone_countdowns"], {1: 45, 2: 0})
+
+
+    async def test_single_zone_controller_supports_zone_one_and_rejects_zone_two(self):
+        manager = self._manager(zone_count=1)
+        await manager.start_zone(1, 30)
+        await manager.stop_zone(1)
+
+        self.assertEqual(manager.transaction.start_calls, [(1, 30, False)])
+        self.assertEqual(manager.transaction.stop_calls, [(1, False)])
+        with self.assertRaisesRegex(HunterManagerError, "Zone 2 is not supported"):
+            await manager.stop_zone(2)
+
+    async def test_stop_recovers_full_session_once_then_retries(self):
+        manager = self._manager()
+        manager.state["zone1_running"] = True
+        manager.transaction.stop_errors = [
+            TransactionError("FF82 confirmation timed out"),
+            None,
+        ]
+
+        await manager.stop_zone(1)
+
+        self.assertEqual(manager.reconnect.await_count, 1)
+        self.assertEqual(manager.transaction.stop_calls, [(1, False), (1, False)])
+        self.assertFalse(manager.state["zone1_running"])
+
+    async def test_stop_does_not_retry_permanent_att_write_rejection(self):
+        manager = self._manager()
+        manager.state["zone1_running"] = True
+        manager.transaction.stop_errors = [
+            TransactionWriteNotPermitted("ATT 0x03 Write Not Permitted")
+        ]
+
+        with self.assertRaises(TransactionWriteNotPermitted):
+            await manager.stop_zone(1)
+
+        manager.reconnect.assert_not_awaited()
+        self.assertTrue(manager.state["zone1_running"])
+
+    async def test_stop_skips_command_when_fresh_state_already_reports_closed(self):
+        manager = self._manager(zone_count=1)
+        manager.state["zone1_valve_state"] = next(iter(FF82_ZONE_CLOSED_STATES))
+        manager.state["zone1_running"] = False
+
+        await manager.stop_zone(1)
+
+        self.assertEqual(manager.transaction.stop_calls, [])
+        manager.reconnect.assert_not_awaited()
 
 
 if __name__ == "__main__":

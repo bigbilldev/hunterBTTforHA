@@ -79,6 +79,10 @@ class TransactionPreempted(TransactionError):
     """A pending START confirmation was preempted by an explicit STOP."""
 
 
+class TransactionSessionInvalidated(TransactionError):
+    """A notification waiter or operation belongs to an obsolete BLE session."""
+
+
 class NotificationWaiter:
     """One-shot waiter for a notification newer than a captured sequence."""
 
@@ -86,6 +90,7 @@ class NotificationWaiter:
         self.engine = engine
         self.uuid = uuid
         self.after_sequence = after_sequence
+        self.session_epoch = engine._session_epoch
         self.future = asyncio.get_running_loop().create_future()
 
     async def wait(self, timeout: float = 8.0) -> bytes:
@@ -267,6 +272,36 @@ class HunterTransactionEngine:
         self._ff83_write_sequence = 0
         self._generation = HunterGeneration.UNKNOWN
         self._ff83_config: FF83Config | None = None
+        self._session_epoch = 0
+        self._transport_error_callback = None
+
+    def set_transport_error_callback(self, callback) -> None:
+        """Register the manager-owned handler for a broken BLE transport."""
+        self._transport_error_callback = callback
+
+    def _notify_transport_error(self, error: BaseException) -> None:
+        """Invalidate manager readiness without reconnecting inside a transaction."""
+        callback = self._transport_error_callback
+        if callback is not None:
+            callback(error)
+
+    def invalidate_session(self) -> None:
+        """Invalidate cached protocol data and wake all waiters from this session."""
+        self._session_epoch += 1
+        invalidated = TransactionSessionInvalidated(
+            "Hunter BLE session changed; discard the pending transaction."
+        )
+        for waiters in tuple(self._notification_waiters.values()):
+            for waiter in tuple(waiters):
+                if not waiter.future.done():
+                    waiter.future.set_exception(invalidated)
+        self._notification_waiters.clear()
+        self._notifications.clear()
+        self._notification_sequence.clear()
+        self._notification_events.clear()
+        self._last_ack = None
+        self._ack_event.clear()
+        self._ff83_config = None
 
     def set_ff83_config(self, config: FF83Config | bytes) -> None:
         """Seed or replace the latest complete FF83 state used for safe merges."""
@@ -312,7 +347,11 @@ class HunterTransactionEngine:
         if event is not None:
             event.set()
         for waiter in tuple(self._notification_waiters.get(key, ())):
-            if sequence > waiter.after_sequence and not waiter.future.done():
+            if (
+                waiter.session_epoch == self._session_epoch
+                and sequence > waiter.after_sequence
+                and not waiter.future.done()
+            ):
                 waiter.future.set_result(value)
 
     def register_notification_waiter(self, uuid: str) -> NotificationWaiter:
@@ -364,31 +403,24 @@ class HunterTransactionEngine:
             yield
 
     async def read(self, uuid: str) -> bytes:
-        async def operation() -> bytes:
+        """Read once; a broken transport is recovered by the manager as a whole."""
+        try:
             await self._connection.ensure_connection()
             return await self._connection.client.read(uuid)
-
-        last_error: Exception | None = None
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                return await operation()
-            except BleakError as err:
-                if _is_att_read_not_permitted(err):
-                    _LOGGER.warning(
-                        "Hunter BLE read rejected by controller: uuid=%s "
-                        "ATT error=0x02 (Read Not Permitted); not retrying: %s",
-                        uuid,
-                        err,
-                    )
-                    raise TransactionReadNotPermitted(
-                        f"Controller rejected read from {uuid} "
-                        "(ATT 0x02 Read Not Permitted); retry suppressed."
-                    ) from err
-                last_error = err
-                if attempt < MAX_RETRIES:
-                    await self._connection.reconnect()
-                    await asyncio.sleep(0.25)
-        raise TransactionError(f"Failed reading {uuid}") from last_error
+        except BleakError as err:
+            if _is_att_read_not_permitted(err):
+                _LOGGER.warning(
+                    "Hunter BLE read rejected by controller: uuid=%s "
+                    "ATT error=0x02 (Read Not Permitted); not retrying: %s",
+                    uuid,
+                    err,
+                )
+                raise TransactionReadNotPermitted(
+                    f"Controller rejected read from {uuid} "
+                    "(ATT 0x02 Read Not Permitted); retry suppressed."
+                ) from err
+            self._notify_transport_error(err)
+            raise TransactionError(f"Failed reading {uuid}; BLE session invalidated.") from err
 
     async def write(
         self,
@@ -718,66 +750,51 @@ class HunterTransactionEngine:
         response: bool | None = None,
         payload_length: int | None = None,
     ) -> None:
-        last_error: Exception | None = None
         mode = (
             "with-response" if response is True
             else "without-response" if response is False
             else "auto"
         )
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                await func()
-                return
-            except BleakError as err:
-                last_error = err
-                if _is_att_write_not_permitted(err):
-                    handle_getter = getattr(
-                        self._connection.client,
-                        "characteristic_handle",
-                        None,
-                    )
-                    handle = (
-                        handle_getter(uuid)
-                        if uuid is not None and callable(handle_getter)
-                        else None
-                    )
-                    _LOGGER.error(
-                        "Hunter BLE write rejected by controller: "
-                        "uuid=%s handle=%s mode=%s payload_len=%s "
-                        "ATT error=0x03 (Write Not Permitted); not retrying: %s",
-                        uuid,
-                        handle,
-                        mode,
-                        payload_length,
-                        err,
-                    )
-                    raise TransactionWriteNotPermitted(
-                        f"Controller rejected write to {uuid} "
-                        "(ATT 0x03 Write Not Permitted); retry suppressed."
-                    ) from err
-
-                handle_getter = getattr(
-                    self._connection.client,
-                    "characteristic_handle",
-                    None,
-                )
-                handle = (
-                    handle_getter(uuid)
-                    if uuid is not None and callable(handle_getter)
-                    else None
-                )
-                _LOGGER.warning(
-                    "BLE transaction failed uuid=%s handle=%s mode=%s "
-                    "payload_len=%s attempt=%s/%s: %s",
+        try:
+            await func()
+        except BleakError as err:
+            handle_getter = getattr(
+                self._connection.client,
+                "characteristic_handle",
+                None,
+            )
+            handle = (
+                handle_getter(uuid)
+                if uuid is not None and callable(handle_getter)
+                else None
+            )
+            if _is_att_write_not_permitted(err):
+                _LOGGER.error(
+                    "Hunter BLE write rejected by controller: "
+                    "uuid=%s handle=%s mode=%s payload_len=%s "
+                    "ATT error=0x03 (Write Not Permitted); not retrying: %s",
                     uuid,
                     handle,
                     mode,
                     payload_length,
-                    attempt + 1,
-                    MAX_RETRIES + 1,
                     err,
                 )
-                if attempt < MAX_RETRIES:
-                    await self._connection.reconnect()
-                    await asyncio.sleep(0.25)
-        raise TransactionError("BLE transaction failed.") from last_error
+                raise TransactionWriteNotPermitted(
+                    f"Controller rejected write to {uuid} "
+                    "(ATT 0x03 Write Not Permitted); retry suppressed."
+                ) from err
+
+            _LOGGER.warning(
+                "BLE transaction failed uuid=%s handle=%s mode=%s "
+                "payload_len=%s; invalidating session instead of retrying "
+                "a possibly-delivered write: %s",
+                uuid,
+                handle,
+                mode,
+                payload_length,
+                err,
+            )
+            self._notify_transport_error(err)
+            raise TransactionError(
+                f"BLE transaction failed for {uuid}; session invalidated."
+            ) from err
