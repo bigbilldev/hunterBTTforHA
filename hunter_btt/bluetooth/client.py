@@ -22,6 +22,7 @@ from .gatt_attributes import (
     find_misclassified_characteristic,
     parse_characteristic_declaration,
 )
+from .gatt_diagnostics import log_backend_gatt_inventory
 from ..protocol.uuids import (
     BATTERY_LEVEL_UUID,
     CLIENT_ID_UUID,
@@ -146,6 +147,7 @@ class HunterBLEClient:
                     name=f"Hunter BTT - {self._address}",
                     use_services_cache=True,
                 )
+                self._log_proxy_gatt_inventory("initial")
                 await self._recover_misclassified_characteristic(CLIENT_ID_UUID)
                 if (
                     SECOND_SERVICE_UUID in self.service_uuids
@@ -221,12 +223,23 @@ class HunterBLEClient:
             name=f"Hunter BTT - {self._address} (fresh GATT discovery)",
             use_services_cache=False,
         )
+        self._log_proxy_gatt_inventory("uncached")
         await self._recover_misclassified_characteristic(CLIENT_ID_UUID)
         if self.characteristic_object(CLIENT_ID_UUID) is None:
             _LOGGER.error(
                 "Hunter FFA5 remains unavailable after uncached GATT discovery "
                 "and declaration-based reconstruction through Home Assistant Bluetooth"
             )
+
+    def _log_proxy_gatt_inventory(self, stage: str) -> None:
+        """Log the backend's parsed GATT database before FFA5 reconstruction."""
+        if self._client is None:
+            return
+        log_backend_gatt_inventory(
+            self._client.services,
+            getattr(self._client, "_backend", None),
+            stage=stage,
+        )
 
     async def _recover_misclassified_characteristic(self, uuid: str) -> bool:
         """Rebuild a characteristic when Bleak grouped its declaration as a descriptor.
