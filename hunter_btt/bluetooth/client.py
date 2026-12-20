@@ -472,6 +472,72 @@ class HunterBLEClient:
             if inspect.isawaitable(result):
                 asyncio.create_task(result)
 
+        # Capture the backend's native service view before attempting FFA5
+        # notification registration. The recovered Bleak object is deliberately
+        # separate from this collection, so this shows whether the proxy/backend
+        # itself exposes FFA5 as a characteristic or still groups its ATT
+        # declaration/value/CCCD handles under the preceding characteristic.
+        if str(uuid).strip().lower() == CLIENT_ID_UUID:
+            backend = getattr(active_client, "_backend", None)
+            backend_services = getattr(active_client, "services", None)
+            backend_characteristics = [
+                characteristic
+                for service in (backend_services or ())
+                for characteristic in (
+                    getattr(service, "characteristics", ()) or ()
+                )
+            ]
+            native_ffa5 = next(
+                (
+                    characteristic
+                    for characteristic in backend_characteristics
+                    if str(getattr(characteristic, "uuid", "")).strip().lower()
+                    == CLIENT_ID_UUID
+                ),
+                None,
+            )
+            adjacent_descriptors = [
+                {
+                    "handle": getattr(descriptor, "handle", None),
+                    "uuid": str(getattr(descriptor, "uuid", "")).strip().lower(),
+                    "owner_uuid": str(
+                        getattr(characteristic, "uuid", "")
+                    ).strip().lower(),
+                    "owner_handle": getattr(characteristic, "handle", None),
+                }
+                for service in (backend_services or ())
+                for characteristic in (
+                    getattr(service, "characteristics", ()) or ()
+                )
+                for descriptor in (
+                    getattr(characteristic, "descriptors", ()) or ()
+                )
+                if getattr(descriptor, "handle", None) in {0x0063, 0x0064, 0x0065}
+            ]
+            proxy_info = getattr(backend, "_device_info", None)
+            _LOGGER.info(
+                "Hunter FFA5 backend GATT inventory: backend=%s "
+                "proxy_esphome_version=%s feature_flags=%s "
+                "native_characteristic_count=%s native_ffa5_present=%s "
+                "native_ffa5_handle=%s adjacent_descriptors=%s "
+                "recovered_handle=%s recovered_cccd_handle=%s",
+                type(backend or active_client).__qualname__,
+                getattr(proxy_info, "esphome_version", None),
+                getattr(backend, "_feature_flags", None),
+                len(backend_characteristics),
+                native_ffa5 is not None,
+                getattr(native_ffa5, "handle", None),
+                adjacent_descriptors,
+                getattr(expected_characteristic, "handle", None),
+                getattr(
+                    expected_characteristic.get_descriptor(
+                        "00002902-0000-1000-8000-00805f9b34fb"
+                    ),
+                    "handle",
+                    None,
+                ),
+            )
+
         # Pass the recovered characteristic object directly. ESPHome's Bleak
         # backend uses its attached CCCD descriptor when registering notify.
         await active_client.start_notify(expected_characteristic, _callback)
