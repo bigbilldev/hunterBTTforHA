@@ -3,7 +3,10 @@
 import unittest
 from types import SimpleNamespace
 
-from hunter_btt.bluetooth.gatt_diagnostics import build_gatt_inventory, log_backend_gatt_inventory
+from hunter_btt.bluetooth.gatt_diagnostics import (
+    build_gatt_inventory,
+    log_backend_gatt_inventory,
+)
 
 
 class GattInventoryDiagnosticTests(unittest.TestCase):
@@ -41,7 +44,9 @@ class GattInventoryDiagnosticTests(unittest.TestCase):
             ],
         )
 
-    def test_inventory_preserves_handles_properties_and_descriptor_ownership(self):
+    def test_inventory_preserves_handles_properties_and_descriptor_ownership(
+        self,
+    ):
         records = build_gatt_inventory([self.service])
         joined = "\n".join(records)
         self.assertIn("service uuid=0000ff80", joined)
@@ -66,8 +71,12 @@ class GattInventoryDiagnosticTests(unittest.TestCase):
         output = "\n".join(logs.output)
         self.assertIn("stage=initial", output)
         self.assertIn("proxy_esphome_version=2026.12.1", output)
-        self.assertIn("uuid=0000ff83-0000-1000-8000-00805f9b34fb present=True", output)
-        self.assertIn("uuid=0000ffa5-0000-1000-8000-00805f9b34fb present=False", output)
+        self.assertIn(
+            "uuid=0000ff83-0000-1000-8000-00805f9b34fb present=True", output
+        )
+        self.assertIn(
+            "uuid=0000ffa5-0000-1000-8000-00805f9b34fb present=False", output
+        )
         self.assertIn("handle=0x0064 owner_uuid=0000ffa1", output)
 
 
