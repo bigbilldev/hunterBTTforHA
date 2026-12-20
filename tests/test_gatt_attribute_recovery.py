@@ -233,7 +233,9 @@ class GattAttributeRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ffa5_backend_inventory_is_logged_before_notify_registration(self):
         backend = MisgroupedGattClient()
-        backend.read_gatt_char = AsyncMock(side_effect=[_descriptor_declaration(short=True), CLIENT_ID])
+        backend.read_gatt_char = AsyncMock(
+            side_effect=[_descriptor_declaration(short=True), CLIENT_ID]
+        )
         backend._backend = type(
             "FakeBackend",
             (),
@@ -256,7 +258,7 @@ class GattAttributeRecoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "error=135"):
                 await client.start_notify(CLIENT_ID_UUID)
 
-        output = "\\n".join(logs.output)
+        output = "\n".join(logs.output)
         self.assertIn("Hunter FFA5 backend GATT inventory", output)
         self.assertIn("proxy_esphome_version=2026.12.1", output)
         self.assertIn("native_ffa5_present=False", output)
