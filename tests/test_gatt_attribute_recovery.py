@@ -231,6 +231,38 @@ class GattAttributeRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("failed:", status[CLIENT_ID_UUID])
         self.assertTrue(client.connected)
 
+    async def test_ffa5_backend_inventory_is_logged_before_notify_registration(self):
+        backend = MisgroupedGattClient()
+        backend.read_gatt_char = AsyncMock(side_effect=[_descriptor_declaration(short=True), CLIENT_ID])
+        backend._backend = type(
+            "FakeBackend",
+            (),
+            {
+                "_feature_flags": 255,
+                "_device_info": type(
+                    "FakeDeviceInfo", (), {"esphome_version": "2026.12.1"}
+                )(),
+            },
+        )()
+        backend.start_notify.side_effect = RuntimeError(
+            "handle=100 error=135 description=Illegal parameter"
+        )
+        client = HunterBLEClient(None, "AA:BB:CC:DD:EE:FF")
+        client._client = backend
+        await client._recover_misclassified_characteristic(CLIENT_ID_UUID)
+        client.register_notification_callback(lambda _uuid, _payload: None)
+
+        with self.assertLogs("hunter_btt.bluetooth.client", level="INFO") as logs:
+            with self.assertRaisesRegex(RuntimeError, "error=135"):
+                await client.start_notify(CLIENT_ID_UUID)
+
+        output = "\\n".join(logs.output)
+        self.assertIn("Hunter FFA5 backend GATT inventory", output)
+        self.assertIn("proxy_esphome_version=2026.12.1", output)
+        self.assertIn("native_ffa5_present=False", output)
+        self.assertIn("recovered_handle=100", output)
+        self.assertIn("recovered_cccd_handle=101", output)
+
     async def test_recovered_ffa5_is_used_for_notify_subscription(self):
         backend = MisgroupedGattClient()
         backend.read_gatt_char = AsyncMock(return_value=_descriptor_declaration(short=True))
