@@ -11,11 +11,9 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from ..protocol.uuids import CLIENT_ID_UUID, COMMAND_UUID, SECOND_SERVICE_UUID
+from ..protocol.uuids import CLIENT_ID_UUID, COMMAND_UUID
 
 _LOGGER = logging.getLogger(__name__)
-
-_TARGET_UUIDS = (COMMAND_UUID, CLIENT_ID_UUID)
 
 
 def _normalise_uuid(value: Any) -> str:
