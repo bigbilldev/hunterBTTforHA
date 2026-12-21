@@ -9,8 +9,8 @@ The Android 6.1.49 capture identifies the following attributes in the Hunter ser
 | ATT handle | Expected meaning | UUID / value |
 |---|---|---|
 | `0x005E` | FFA1 characteristic value | FFA1 |
-| `0x005F` | FFA1 descriptor or following attribute | Verify against Android capture |
-| `0x0060` | FFA1-related attribute | FF9F in the current capture |
+| `0x005F` | Characteristic declaration | `0x2803` (declaration for the following FF9F value) |
+| `0x0060` | Characteristic value | FF9F |
 | `0x0061` | Characteristic declaration | `0x2803` |
 | `0x0062` | Characteristic value | FFA4 |
 | `0x0063` | FFA5 characteristic declaration | `0x2803`, properties Read + Notify, value handle `0x0064`, UUID FFA5 |
